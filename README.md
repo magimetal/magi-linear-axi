@@ -16,7 +16,9 @@ Neither interface is universally best. [Benchmark scope and caveats](docs/benchm
 
 ## Quick start
 
-Requires Rust 1.87+, Cargo, network access, and a [Linear personal API key](https://linear.app/settings/api). Key stays environment-only.
+**Agents:** Use the [cross-platform setup prompt](docs/setup_prompt.md) to install `magi-linear-axi`, configure supported agent integrations and Agent Skill destinations, and verify authentication without exposing the Linear API key.
+
+Requires Rust 1.87+, Cargo, network access, and a [Linear personal API key](https://linear.app/settings/api). CLI reads key only from `LINEAR_API_KEY`; agent setup can keep it in platform credential storage and load it into future environments.
 
 If Rust is not installed, install Rust and Cargo with official [rustup](https://rustup.rs/):
 
@@ -88,6 +90,7 @@ Aggregate-only directional evidence; raw cohort artifacts are not published, so 
 ## Documentation
 
 - [CLI reference](docs/reference.md): contract, configuration, commands, raw GraphQL, setup, completions.
+- [Agent setup prompt](docs/setup_prompt.md): guided installation, secure API-key configuration, authentication, context integrations, and Agent Skill setup.
 - [Safety](docs/safety.md): retries, mutation verification, limits, security boundaries.
 - [Development](docs/development.md): checkout install, tests, release gates.
 - [Agent Skill](skills/magi-linear-axi/SKILL.md)
