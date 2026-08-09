@@ -210,15 +210,26 @@ fn setup_is_idempotent_preserves_config_and_installs_context_integrations() {
     let config = home.path().join(".codex/config.toml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "model = \"x\"\n[features]\nother = true\n").unwrap();
-    for _ in 0..2 {
-        Command::cargo_bin("magi-linear-axi")
-            .unwrap()
-            .args(["setup"])
-            .env("HOME", home.path())
-            .env("LINEAR_API_KEY", "unused")
-            .assert()
-            .success();
-    }
+    Command::cargo_bin("magi-linear-axi")
+        .unwrap()
+        .args(["setup"])
+        .env("HOME", home.path())
+        .env_remove("LINEAR_API_KEY")
+        .assert()
+        .success();
+    let first_pi =
+        std::fs::read(home.path().join(".pi/agent/extensions/magi-linear-axi.ts")).unwrap();
+    Command::cargo_bin("magi-linear-axi")
+        .unwrap()
+        .args(["setup"])
+        .env("HOME", home.path())
+        .env_remove("LINEAR_API_KEY")
+        .assert()
+        .success();
+    assert_eq!(
+        first_pi,
+        std::fs::read(home.path().join(".pi/agent/extensions/magi-linear-axi.ts")).unwrap()
+    );
     let claude: Value = serde_json::from_str(
         &std::fs::read_to_string(home.path().join(".claude/settings.json")).unwrap(),
     )
@@ -249,7 +260,79 @@ fn setup_is_idempotent_preserves_config_and_installs_context_integrations() {
     assert!(plugin.contains("experimental.chat.system.transform"));
     assert!(plugin.contains("output.system.push(context)"));
     assert!(plugin.contains(&format!("${{{executable:?}}}")));
+    let pi_extension =
+        std::fs::read_to_string(home.path().join(".pi/agent/extensions/magi-linear-axi.ts"))
+            .unwrap();
+    assert!(pi_extension.contains("export default function"));
+    assert!(pi_extension.contains("session_start"));
+    assert!(!pi_extension.contains("LINEAR_API_KEY"));
+    assert!(pi_extension.contains("${event.systemPrompt}\\n\\n${cachedContext}"));
+    assert!(pi_extension.contains("before_agent_start"));
+    assert!(pi_extension.contains("event.systemPrompt"));
+    assert!(pi_extension.contains("code === 0 ? output.trim().slice(0, 8192) : \"\""));
+    assert!(pi_extension.contains("child.on(\"error\", () => finish(\"\"))"));
+    assert!(pi_extension.contains("child.kill();\n      finish(\"\");"));
+    assert!(pi_extension.contains("let settled = false"));
     assert!(!plugin.contains("session.created"));
+}
+
+#[test]
+fn setup_pi_selected_target_and_help() {
+    let root = tempfile::tempdir().unwrap();
+    Command::cargo_bin("magi-linear-axi")
+        .unwrap()
+        .args(["setup", "--path", root.path().to_str().unwrap(), "--pi"])
+        .env_remove("LINEAR_API_KEY")
+        .assert()
+        .success();
+    let extension =
+        std::fs::read_to_string(root.path().join(".pi/agent/extensions/magi-linear-axi.ts"))
+            .unwrap();
+    let first = extension.clone();
+    Command::cargo_bin("magi-linear-axi")
+        .unwrap()
+        .args(["setup", "--path", root.path().to_str().unwrap(), "--pi"])
+        .env_remove("LINEAR_API_KEY")
+        .assert()
+        .success();
+    assert_eq!(
+        first,
+        std::fs::read_to_string(root.path().join(".pi/agent/extensions/magi-linear-axi.ts"))
+            .unwrap()
+    );
+    assert!(extension.contains("@earendil-works/pi-coding-agent"));
+    assert!(extension.contains("spawn(executable, [\"--format\", \"toon\"]"));
+    assert!(!root.path().join(".claude").exists());
+    assert!(!root.path().join(".codex").exists());
+    assert!(!root.path().join(".config/opencode").exists());
+
+    let help = Command::cargo_bin("magi-linear-axi")
+        .unwrap()
+        .args(["setup", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--pi"));
+}
+
+#[test]
+fn setup_pi_uses_environment_agent_dir() {
+    let home = tempfile::tempdir().unwrap();
+    let agent_dir = tempfile::tempdir().unwrap();
+    Command::cargo_bin("magi-linear-axi")
+        .unwrap()
+        .args(["setup", "--pi"])
+        .env("HOME", home.path())
+        .env("PI_CODING_AGENT_DIR", agent_dir.path())
+        .assert()
+        .success();
+    assert!(
+        agent_dir
+            .path()
+            .join("extensions/magi-linear-axi.ts")
+            .exists()
+    );
+    assert!(!home.path().join(".pi").exists());
 }
 
 #[test]

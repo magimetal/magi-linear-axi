@@ -4,8 +4,8 @@
 
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-08-09T21:59:18Z
-**Commit:** 18c8bb9
+**Generated:** 2026-08-09T22:54:21Z
+**Commit:** 664edce
 **Branch:** main
 
 ## OVERVIEW
@@ -20,8 +20,8 @@ magi-axi-linear/
 │   └── commands/                # Specialized issue logic plus thin resource adapters
 ├── tests/integration.rs         # Real-binary tests against local TCP GraphQL mock
 ├── benchmarks/linear/           # Separate TypeScript AXI-versus-MCP benchmark package
-├── skills/magi-linear-axi/      # Installable agent operating guide
-├── docs/                        # Reference, safety, development, benchmark, release
+├── skills/magi-linear-axi/      # Installable guide, including Pi skill discovery
+├── docs/                        # Reference, setup, safety, development, benchmark, release
 ├── .github/workflows/ci.yml     # Rust 1.87 and Node 22 validation
 └── Cargo.toml                   # Rust package and binary manifest
 ```
@@ -36,10 +36,10 @@ magi-axi-linear/
 | Change HTTP/retry/pagination | `src/client.rs` | Owns auth, limits, redaction, retry classification |
 | Change config precedence | `src/config.rs` | Endpoint layers, workspace, atomic writes |
 | Change stdout/error contract | `src/output.rs`, `src/error.rs`, `src/lib.rs` | Serialization, truncation, diagnostics, exit boundary |
-| Change setup integrations | `src/commands.rs` | Claude, Codex, OpenCode config merging |
+| Change setup integrations | `src/commands.rs` | Claude/Codex merges; OpenCode/Pi managed-file generation |
 | Add CLI regression coverage | `tests/integration.rs` | Request, stdout, exit, and filesystem contracts |
 | Change benchmark behavior | `benchmarks/linear/` | Independent npm package; read child instructions |
-| Update public usage | `README.md`, `docs/reference.md`, `docs/safety.md`, `skills/magi-linear-axi/SKILL.md` | Keep CLI and safety claims synchronized |
+| Update public usage/setup | `README.md`, `docs/reference.md`, `docs/setup_prompt.md`, `docs/showcase.html`, `skills/magi-linear-axi/SKILL.md`, `CHANGELOG.md` | Keep target lists, paths, lifecycle, and examples synchronized |
 | Prepare release | `docs/release.md` | Clean-main sequence and irreversible checkpoints |
 
 ## CODE MAP
@@ -51,9 +51,11 @@ magi-axi-linear/
 | `LinearClient` | struct | `src/client.rs` | GraphQL transport, retries, upload, pagination |
 | `commands::issue::execute` | function | `src/commands/issue.rs` | Specialized issue-family dispatch |
 | `commands::resource::run` | function | `src/commands/resource.rs` | Generic resource-family execution |
+| `commands::setup` | function | `src/commands.rs` | Install selected or default context integrations |
+| `commands::pi_extension` | function | `src/commands.rs` | Generate bounded, failure-safe Pi extension source |
 | `Config::load` | method | `src/config.rs` | Resolve layered endpoint/workspace configuration |
 | `Output::render` | method | `src/output.rs` | TOON/JSON rendering and truncation |
-| `AppError` | enum | `src/error.rs` | Stable error categories and exit mapping |
+| `AppError` | struct | `src/error.rs` | Stable error categories and exit mapping |
 
 ## CONVENTIONS
 
@@ -67,7 +69,9 @@ magi-axi-linear/
 - Modeled read-only requests retry bounded transient failures. Mutations, uploads, raw API, raw pagination, and GraphQL errors never retry.
 - Default rendering truncates strings after 240 Unicode code points; `--full` disables truncation.
 - Unit tests stay beside local logic. End-to-end CLI/API/setup behavior belongs in `tests/integration.rs`.
-- CLI, output, retry, and mutation-limit changes require matching README/reference/safety/skill updates.
+- Bare `setup` installs Claude Code, Codex, OpenCode, and Pi; explicit target flags restrict installation.
+- Pi root precedence: `--path ROOT/.pi/agent`, non-empty `PI_CODING_AGENT_DIR`, `HOME/.pi/agent`, then relative fallback.
+- CLI, output, retry, mutation-limit, and setup changes require matching public-documentation updates.
 
 ## ANTI-PATTERNS (THIS PROJECT)
 
@@ -78,6 +82,8 @@ magi-axi-linear/
 - Never replace per-field config overlay with whole-file precedence or ignore malformed existing config.
 - Never duplicate resource-family GraphQL plumbing when `resource::run` covers operation.
 - Never generate setup hooks with PATH-dependent executable names; use resolved absolute path.
+- Never replace Pi system prompt; append bounded context only after successful AXI execution.
+- Never inject partial Pi context after timeout, spawn failure, or nonzero exit.
 - Never claim modeled mutation flags were sent without checking GraphQL variables and postconditions.
 - Never publish or tag from dirty/unreviewed state; do not blind-retry unclear publication.
 
@@ -87,7 +93,7 @@ magi-axi-linear/
 - GraphQL documents live beside command logic rather than generated files.
 - Generic resource families use thin adapters; issue commands remain specialized.
 - Integration HTTP mocking uses standard-library `TcpListener`, not external mock server.
-- Setup merges existing config, preserves unrelated entries, repairs stale managed paths, and writes atomically.
+- Setup merges Claude/Codex config, atomically replaces dedicated OpenCode/Pi files, preserves unrelated state, and records absolute executable paths.
 
 ## COMMANDS
 
@@ -108,4 +114,5 @@ npm test
 
 - Global command aliases (`cy`, `m`, `init`, `pu`, `iu`, `l`, `docs`, `doc`) are public contracts.
 - `api --paginate` follows first recursively discovered `nodes` plus `pageInfo` connection; variables must be an object.
-- Setup changes must prove idempotence, unrelated-config preservation, absolute executable paths, and target-specific hook shape.
+- Setup changes must prove target selection, idempotence, preservation, absolute executable paths, no embedded key, and target-specific shape.
+- Pi regression coverage verifies `--path`/environment precedence, default inclusion, key-free output, idempotence, and extension source shape for bounds, prompt append, and failure handling.

@@ -45,7 +45,7 @@ Issue references are human identifiers such as `ENG-123`, not internal Linear UU
 | Resolve human issue identifier | Existing issue references and `issue identifier` | — |
 | Resolve internal issue UUID | `issue id` | — |
 
-Issue field support above is current in v0.2.1. `success:true` only proves Linear accepted mutation; it does not prove requested fields omitted from mutation response were applied. Advertised-field omissions are tracked in #5.
+Issue field support above is current in v0.2.2. `success:true` only proves Linear accepted mutation; it does not prove requested fields omitted from mutation response were applied. Advertised-field omissions are tracked in #5.
 
 ```sh
 # Read-only discovery for team, workflow-state, label, and parent-issue UUIDs
@@ -220,16 +220,24 @@ magi-linear-axi schema --output linear-schema.json
 ## Setup, completions, and discovery
 
 ```sh
-# Install all Claude Code, Codex, and OpenCode context integrations
+# Install all Claude Code, Codex, OpenCode, and Pi integrations
 magi-linear-axi setup
 
 # Install selected integrations
-magi-linear-axi setup --claude --codex
+magi-linear-axi setup --claude --codex --pi
+```
 
-# Shell completion
+Pi ([pi.dev](https://pi.dev)) writes `extensions/magi-linear-axi.ts` under `$PI_CODING_AGENT_DIR` or `~/.pi/agent`; `--path ROOT` uses `ROOT/.pi/agent`. It caches context on `session_start` and appends it on `before_agent_start`. Pi discovers skills under its global `agentDir/skills` and `~/.agents/skills`; install one destination only.
+
+## Shell completion
+
+```sh
 magi-linear-axi completions zsh > ~/.zfunc/_magi-linear-axi
+```
 
-# Discover exact current surface
+## Discover exact current surface
+
+```sh
 magi-linear-axi --help
 magi-linear-axi issue --help
 magi-linear-axi issue create --help

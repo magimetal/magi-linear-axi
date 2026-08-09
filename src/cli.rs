@@ -101,6 +101,8 @@ pub struct SetupArgs {
     pub codex: bool,
     #[arg(long)]
     pub opencode: bool,
+    #[arg(long)]
+    pub pi: bool,
 }
 #[derive(Debug, Args)]
 pub struct AuthArgs {

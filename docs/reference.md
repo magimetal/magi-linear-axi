@@ -43,7 +43,7 @@ Endpoint precedence: `--endpoint` → non-empty `LINEAR_API_URL` → project fil
 
 ## Issues
 
-Human references look like `ENG-123`. On current `main` (unreleased after v0.2.1), `issue id ENG-123` performs one read-only lookup and returns internal UUID plus human identifier; `issue identifier` only normalizes a human identifier locally. Omitted issue references may derive from current Git branch.
+Human references look like `ENG-123`. `issue id ENG-123` performs one read-only lookup and returns internal UUID plus human identifier; `issue identifier` only normalizes a human identifier locally. Omitted issue references may derive from current Git branch.
 
 | Job | Commands |
 | --- | --- |
@@ -137,8 +137,9 @@ magi-linear-axi schema --output linear-schema.json
 `setup` installs all targets by default; target flags limit changes:
 
 ```sh
+magi-linear-axi setup
 magi-linear-axi setup --claude
-magi-linear-axi setup --codex --opencode
+magi-linear-axi setup --codex --opencode --pi
 ```
 
 | Target | Managed files |
@@ -146,8 +147,11 @@ magi-linear-axi setup --codex --opencode
 | Claude Code | `~/.claude/settings.json` session-start hook |
 | Codex | `~/.codex/config.toml`, `~/.codex/hooks.json` session-start hook |
 | OpenCode | `~/.config/opencode/plugins/magi-linear-axi.js` system-transform plugin |
+| [Pi](https://pi.dev) | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/extensions/magi-linear-axi.ts` |
 
-Setup preserves unrelated valid configuration, writes each file atomically, stores resolved absolute executable path, repairs duplicate/stale managed entries, never contacts Linear, and never stores key. Multi-file/multi-target installation is not transactional; earlier writes can remain after a later failure. `--path` selects alternate home root.
+With `--path ROOT`, Pi writes under `ROOT/.pi/agent`; otherwise it uses non-empty `PI_CODING_AGENT_DIR`, then `~/.pi/agent`.
+
+Setup preserves unrelated valid configuration, writes each file atomically, stores resolved absolute executable paths, repairs duplicate/stale managed entries, never contacts Linear, and never stores key. Multi-file/multi-target installation is not transactional; earlier writes can remain after a later failure. `--path` selects alternate home root.
 
 ```sh
 magi-linear-axi completions zsh > ~/.zfunc/_magi-linear-axi

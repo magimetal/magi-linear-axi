@@ -1,6 +1,6 @@
 [package]
 name = "magi-linear-axi"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.87"
 license = "ISC"
@@ -12,7 +12,8 @@ documentation = "https://docs.rs/magi-linear-axi"
 keywords = ["linear", "graphql", "cli", "agents", "toon"]
 categories = ["command-line-utilities", "development-tools"]
 include = [
-  "/src/**",
+  "/src/*.rs",
+  "/src/**/*.rs",
   "/tests/**",
   "/skills/**",
   "/docs/**",

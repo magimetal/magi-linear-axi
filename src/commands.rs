@@ -107,18 +107,20 @@ fn display_home_path(path: &std::path::Path) -> String {
 pub fn setup(a: SetupArgs) -> Result<(), AppError> {
     let executable = executable_path()?;
     let executable_literal = js_string_literal(&executable);
+    let explicit_home = a.path.clone();
     let home = a.path.unwrap_or_else(|| {
         std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
     });
-    let targets: Vec<&str> = if !a.claude && !a.codex && !a.opencode {
-        vec!["claude", "codex", "opencode"]
+    let targets: Vec<&str> = if !a.claude && !a.codex && !a.opencode && !a.pi {
+        vec!["claude", "codex", "opencode", "pi"]
     } else {
         [
             ("claude", a.claude),
             ("codex", a.codex),
             ("opencode", a.opencode),
+            ("pi", a.pi),
         ]
         .into_iter()
         .filter_map(|(n, yes)| yes.then_some(n))
@@ -161,10 +163,84 @@ pub fn setup(a: SetupArgs) -> Result<(), AppError> {
                 );
                 config::write_atomic(&p, &plugin)?;
             }
+            "pi" => {
+                let agent_root = explicit_home
+                    .clone()
+                    .map(|path| path.join(".pi/agent"))
+                    .or_else(|| {
+                        std::env::var_os("PI_CODING_AGENT_DIR")
+                            .filter(|p| !p.is_empty())
+                            .map(PathBuf::from)
+                    })
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".pi/agent"))
+                    })
+                    .unwrap_or_else(|| PathBuf::from(".pi/agent"));
+                config::write_atomic(
+                    &agent_root.join("extensions/magi-linear-axi.ts"),
+                    &pi_extension(&executable_literal),
+                )?;
+            }
             _ => unreachable!(),
         }
     }
     Ok(())
+}
+fn pi_extension(executable_literal: &str) -> String {
+    r#"import { spawn } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const executable = __EXECUTABLE__;
+let cachedContext = "";
+
+function loadContext(cwd: string): Promise<string> {
+  return new Promise((resolve) => {
+    let output = "";
+    let settled = false;
+    let timeout: ReturnType<typeof setTimeout>;
+    const finish = (context: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(context);
+    };
+    let child;
+    try {
+      child = spawn(executable, ["--format", "toon"], {
+        cwd,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      finish("");
+      return;
+    }
+    timeout = setTimeout(() => {
+      child.kill();
+      finish("");
+    }, 3000);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      output += chunk.slice(0, Math.max(0, 8192 - output.length));
+    });
+    child.on("error", () => finish(""));
+    child.on("close", (code) => {
+      finish(code === 0 ? output.trim().slice(0, 8192) : "");
+    });
+  });
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.on("session_start", async (_event, ctx) => {
+    cachedContext = await loadContext(ctx.cwd);
+  });
+  pi.on("before_agent_start", async (event) => {
+    return cachedContext
+      ? { systemPrompt: `${event.systemPrompt}\n\n${cachedContext}` }
+      : undefined;
+  });
+}
+"#
+    .replace("__EXECUTABLE__", executable_literal)
 }
 fn schema_error(path: &std::path::Path, expected: &str) -> AppError {
     AppError::config(format!("{}: expected {expected}", path.display()))

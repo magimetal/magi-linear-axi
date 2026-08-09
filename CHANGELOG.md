@@ -6,9 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-08-09
+
 ### Added
 
 - Add a self-contained HTML showcase covering capabilities, installation, read-only benchmark methodology, and aggregate outcomes.
+- Add Pi Coding Agent auto-discovered extension setup with bounded, failure-safe session context.
 
 ### Fixed
 

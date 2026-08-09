@@ -48,6 +48,8 @@ In Windows, set the key with `$env:LINEAR_API_KEY = 'lin_api_your_key'` in Power
 
 `--format json` means compact JSON for API-backed results and post-parse application errors; parser-level failures and documented plain-text commands remain outside strict JSON. Default output is compact [TOON](https://toonformat.dev/). Strings truncate after 240 Unicode code points; `--full` disables truncation.
 
+`magi-linear-axi setup` installs Claude Code, Codex, OpenCode, and [Pi](https://pi.dev) context integrations by default. Use `--claude`, `--codex`, `--opencode`, or `--pi` to select targets.
+
 ## Common reads
 
 ```sh

@@ -35,10 +35,10 @@ Without modifying anything, detect and report:
 - active shell and relevant startup/profile file;
 - available package manager;
 - paths and versions for Git, rustup, rustc, Cargo, and any existing `magi-linear-axi`;
-- existing Claude Code, Codex, and OpenCode integration files;
+- existing Claude Code, Codex, OpenCode, and Pi ([pi.dev](https://pi.dev)) integration files;
 - existing Agent Skill destinations listed below.
 
-Treat WSL as Linux.
+Treat WSL as Linux. Non-empty `PI_CODING_AGENT_DIR` overrides Pi default `~/.pi/agent`.
 
 ### 2. Request consolidated approval
 
@@ -145,8 +145,9 @@ Ask which integrations to install. Allow multiple selections:
 1. Claude Code
 2. Codex
 3. OpenCode
-4. All three
-5. Skip
+4. Pi ([pi.dev](https://pi.dev))
+5. All four
+6. Skip
 
 Confirm current flags first with `magi-linear-axi setup --help`.
 
@@ -155,8 +156,9 @@ Run only approved targets:
 - Claude Code: `magi-linear-axi setup --claude`
 - Codex: `magi-linear-axi setup --codex`
 - OpenCode: `magi-linear-axi setup --opencode`
+- Pi: `magi-linear-axi setup --pi`
 - Multiple: combine selected flags
-- All: `magi-linear-axi setup --claude --codex --opencode`
+- All: `magi-linear-axi setup --claude --codex --opencode --pi`
 
 Pass explicit user-home root through `--path` on native Windows:
 
@@ -165,7 +167,7 @@ Pass explicit user-home root through `--path` on native Windows:
 
 Before execution, list managed paths. Preserve unrelated configuration. Setup emits no success message, may leave earlier target writes if later target fails, and affects new agent sessions rather than current one. Inspect exit status and verify every requested target separately. Do not assume repeated native-Windows setup is duplicate-free; inspect managed entries before and after.
 
-Verify selected integration files reference resolved `magi-linear-axi` executable and contain neither `LINEAR_API_KEY` nor key value.
+Verify selected integration files reference resolved `magi-linear-axi` executable and contain neither `LINEAR_API_KEY` nor key value. Pi writes `${PI_CODING_AGENT_DIR:-~/.pi/agent}/extensions/magi-linear-axi.ts`, unless `--path` selects `<path>/.pi/agent`; it caches session context and appends it through `before_agent_start`.
 
 ### 7. Offer Agent Skill installation
 
@@ -174,9 +176,10 @@ Ask whether to install `magi-linear-axi` Agent Skill. Allow multiple destination
 1. Claude Code: `~/.claude/skills/magi-linear-axi/`
 2. Codex: `~/.codex/skills/magi-linear-axi/`
 3. OpenCode: `~/.config/opencode/skills/magi-linear-axi/`
-4. User-global Agent Skills: `~/.agents/skills/magi-linear-axi/`
-5. Custom path
-6. Skip
+4. Pi: `$PI_CODING_AGENT_DIR/skills/magi-linear-axi/` or `~/.pi/agent/skills/magi-linear-axi/`
+5. User-global Agent Skills: `~/.agents/skills/magi-linear-axi/` (also Pi-discovered; avoid duplicate install)
+6. Custom path
+7. Skip
 
 For custom path, ask whether supplied path is a skills root where `magi-linear-axi/` should be created or exact destination directory.
 
