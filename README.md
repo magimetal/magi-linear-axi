@@ -8,8 +8,6 @@ Agent-native Rust CLI for direct, non-interactive Linear GraphQL operations. Mod
 
 > **Published v0.2.1 benchmark:** In a bounded compact read-only cohort, AXI used **38.9% fewer provider-reported tokens** and **17.0% lower provider-reported cost** than official Linear read-only MCP, while agent wall time was **14.2% higher**. This is aggregate, directional evidence—not a universal or causal claim.
 
-Agent Skill supports progressive disclosure: compatible agents discover lightweight name/description metadata and load full [`SKILL.md`](skills/magi-linear-axi/SKILL.md) guidance when activated. This behavior is separate from benchmark, which compared harness configurations rather than installed-skill loading. In our harness measurement, official Linear read-only MCP used `alwaysLoad: true` and exposed 20+ tools plus 7,000+ system-prompt tokens. These are our measured data points for that setup, not universal Linear MCP guarantees. AXI used Bash, an empty strict MCP config, and five bounded CLI read forms.
-
 `magi-linear-axi` is built for reliable agent workflows: explicit and auditable commands, compact TOON output, stable exit codes, bounded reads, broad modeled Linear operations, raw GraphQL, and schema export. Published read-only benchmark results favor it for token and cost efficiency, making it a strong default for agents working with Linear.
 
 ## Quick start
