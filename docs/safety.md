@@ -4,7 +4,7 @@
 
 Modeled read-only requests retry transient connection failures and HTTP 500, 502, 503, and 504 up to three total attempts, with 50 ms then 100 ms backoff. Mutations, uploads, raw API calls, raw pagination, and HTTP-200 GraphQL errors never retry.
 
-Successful response bodies are capped at 10 MiB. HTTP failure previews are sanitized and capped at 512 bytes. Uploads are capped at Linear's 100 MiB limit and read into memory before transfer; `--public` changes attachment visibility.
+Successful response bodies are capped at 10 MiB. HTTP failure previews are sanitized and capped at 512 bytes. Uploads are opened and size-checked against Linear's 100 MiB limit before any network request, then streamed from disk with an explicit content length; `--public` changes attachment visibility.
 
 ## Mutation verification
 

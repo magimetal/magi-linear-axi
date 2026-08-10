@@ -31,20 +31,30 @@ impl Output {
     }
     pub fn render(&self, v: &Value) -> Result<(), AppError> {
         let started = Instant::now();
-        let result = self.render_timed(v);
+        let result = if self.full {
+            self.render_value(v)
+        } else {
+            let mut value = v.clone();
+            truncate_value(&mut value);
+            self.render_value(&value)
+        };
         timing_event(started.elapsed().as_millis());
         result
     }
-    fn render_timed(&self, v: &Value) -> Result<(), AppError> {
-        let value = if self.full {
-            v.clone()
-        } else {
-            truncate_value(v)
-        };
+    pub fn render_owned(&self, mut value: Value) -> Result<(), AppError> {
+        let started = Instant::now();
+        if !self.full {
+            truncate_value(&mut value);
+        }
+        let result = self.render_value(&value);
+        timing_event(started.elapsed().as_millis());
+        result
+    }
+    fn render_value(&self, value: &Value) -> Result<(), AppError> {
         let text = if self.format == "json" {
-            serde_json::to_string(&value).map_err(|e| AppError::Output(e.to_string()))?
+            serde_json::to_string(value).map_err(|e| AppError::Output(e.to_string()))?
         } else {
-            toon_format::encode(&value, &toon_format::EncodeOptions::default())
+            toon_format::encode(value, &toon_format::EncodeOptions::default())
                 .map_err(|e| AppError::Output(e.to_string()))?
         };
         println!("{text}");
@@ -52,23 +62,16 @@ impl Output {
     }
 }
 
-fn truncate_value(v: &Value) -> Value {
+fn truncate_value(v: &mut Value) {
     match v {
         Value::String(s) if s.chars().count() > AXI_OUTPUT_MAX_UNICODE_CODE_POINTS => {
+            let count = s.chars().count();
             let prefix: String = s.chars().take(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS).collect();
-            Value::String(format!(
-                "{prefix}… [truncated, {} chars]",
-                s.chars().count()
-            ))
+            *s = format!("{prefix}… [truncated, {count} chars]");
         }
-        Value::Array(items) => Value::Array(items.iter().map(truncate_value).collect()),
-        Value::Object(items) => Value::Object(
-            items
-                .iter()
-                .map(|(k, v)| (k.clone(), truncate_value(v)))
-                .collect(),
-        ),
-        _ => v.clone(),
+        Value::Array(items) => items.iter_mut().for_each(truncate_value),
+        Value::Object(items) => items.values_mut().for_each(truncate_value),
+        _ => {}
     }
 }
 #[cfg(test)]
@@ -88,11 +91,13 @@ mod tests {
     #[test]
     fn default_output_limit_counts_unicode_code_points() {
         let exact = "🙂".repeat(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS);
-        let exact_value = truncate_value(&serde_json::json!(exact));
+        let mut exact_value = serde_json::json!(exact);
+        truncate_value(&mut exact_value);
         assert_eq!(exact_value, serde_json::json!(exact));
-
         let oversized = "🙂".repeat(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS + 1);
-        let oversized_value = truncate_value(&serde_json::json!(oversized));
+
+        let mut oversized_value = serde_json::json!(oversized);
+        truncate_value(&mut oversized_value);
         assert_eq!(
             oversized_value,
             serde_json::json!(format!(
@@ -100,6 +105,33 @@ mod tests {
                 "🙂".repeat(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS),
                 AXI_OUTPUT_MAX_UNICODE_CODE_POINTS + 1,
             ))
+        );
+    }
+
+    #[test]
+    fn default_output_truncates_nested_strings_in_place() {
+        let exact = "é".repeat(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS);
+        let oversized = "🙂".repeat(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS + 1);
+        let mut value = serde_json::json!({
+            "nested": [exact, {"text": oversized}],
+            "unchanged": [42, true, null]
+        });
+
+        truncate_value(&mut value);
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "nested": [
+                    "é".repeat(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS),
+                    {"text": format!(
+                        "{}… [truncated, {} chars]",
+                        "🙂".repeat(AXI_OUTPUT_MAX_UNICODE_CODE_POINTS),
+                        AXI_OUTPUT_MAX_UNICODE_CODE_POINTS + 1,
+                    )}
+                ],
+                "unchanged": [42, true, null]
+            })
         );
     }
 }

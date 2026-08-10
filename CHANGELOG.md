@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-08-10
+
+### Changed
+
+- Reduce peak memory and repeated allocation for responses, pagination, rendering, and uploads; compound issue operations now reuse one HTTP client.
+
 ## [0.2.2] - 2026-08-09
 
 ### Added

@@ -62,7 +62,7 @@ pub fn api(cli: &Cli, a: ApiArgs) -> Result<(), AppError> {
     } else {
         c.raw(&q, Value::Object(vars))?
     };
-    if !a.silent { o.render(&v) } else { Ok(()) }
+    if !a.silent { o.render_owned(v) } else { Ok(()) }
 }
 pub fn schema(cli: &Cli, path: Option<PathBuf>) -> Result<(), AppError> {
     let (c, o) = ctx(cli)?;
@@ -70,14 +70,15 @@ pub fn schema(cli: &Cli, path: Option<PathBuf>) -> Result<(), AppError> {
     if let Some(p) = path {
         config::write_atomic(&p, &serde_json::to_string_pretty(&v).unwrap())
     } else {
-        o.render(&v)
+        o.render_owned(v)
     }
 }
 pub fn auth(cli: &Cli, cmd: AuthCommand) -> Result<(), AppError> {
     match cmd {
         AuthCommand::Whoami => {
             let (client, output) = ctx(cli)?;
-            output.render(&client.query("query Viewer { viewer { id name email } }", json!({}))?)
+            output
+                .render_owned(client.query("query Viewer { viewer { id name email } }", json!({}))?)
         }
     }
 }
@@ -86,7 +87,7 @@ pub fn home(cli: &Cli) -> Result<(), AppError> {
         .ok()
         .map(|path| display_home_path(&path))
         .unwrap_or_else(|| "magi-linear-axi".into());
-    Output::new(cli.format.clone(), cli.full).render(&json!({
+    Output::new(cli.format.clone(), cli.full).render_owned(json!({
         "bin": bin,
         "description": "Agent-native Linear GraphQL CLI",
         "live": {"format": cli.format, "auth": "LINEAR_API_KEY"},

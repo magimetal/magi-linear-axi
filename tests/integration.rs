@@ -543,6 +543,88 @@ fn mutations_and_uploads_never_retry() {
 }
 
 #[test]
+fn attach_streams_file_and_reuses_context_for_attachment_mutation() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let contents = "streamed-upload-body\n".repeat(2048);
+    std::fs::write(file.path(), &contents).unwrap();
+    let upload_mock = Mock::scripted(vec![Response::text(200, "")]);
+    let initialization = format!(
+        r#"{{"data":{{"fileUpload":{{"success":true,"uploadFile":{{"assetUrl":"https://assets.example/file","uploadUrl":"{}","headers":[]}}}}}}}}"#,
+        upload_mock.endpoint
+    );
+    let graphql_mock = Mock::scripted(vec![
+        Response::json(200, &initialization),
+        Response::json(
+            200,
+            r#"{"data":{"attachmentCreate":{"success":true,"attachment":{"id":"attachment-1","url":"https://assets.example/file","title":"streamed.txt"}}}}"#,
+        ),
+    ]);
+
+    let output = run_json(
+        &graphql_mock,
+        &[
+            "issue",
+            "attach",
+            "ENG-1",
+            file.path().to_str().unwrap(),
+            "--title",
+            "streamed.txt",
+            "--public",
+        ],
+    );
+
+    assert!(
+        output.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"attachmentCreate":{"success":true,"attachment":{"id":"attachment-1","url":"https://assets.example/file","title":"streamed.txt"}}})
+    );
+    let graphql_requests = graphql_mock.finish();
+    assert_eq!(graphql_requests.len(), 2);
+    let initialization = graphql_request(&graphql_requests[0]);
+    assert!(
+        initialization["query"]
+            .as_str()
+            .unwrap()
+            .contains("FileUpload")
+    );
+    assert_eq!(
+        initialization["variables"],
+        json!({
+            "contentType": "application/octet-stream",
+            "filename": file.path().file_name().unwrap().to_str().unwrap(),
+            "size": contents.len(),
+            "makePublic": true
+        })
+    );
+    let attachment = graphql_request(&graphql_requests[1]);
+    assert!(
+        attachment["query"]
+            .as_str()
+            .unwrap()
+            .contains("AttachmentCreate")
+    );
+    assert_eq!(
+        attachment["variables"],
+        json!({"input":{"issueId":"ENG-1","url":"https://assets.example/file","title":"streamed.txt"}})
+    );
+    let upload_requests = upload_mock.finish();
+    assert_eq!(upload_requests.len(), 1);
+    let (headers, uploaded) = upload_requests[0].split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("PUT "));
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains(&format!("content-length: {}", contents.len()))
+    );
+    assert_eq!(uploaded, contents);
+}
+
+#[test]
 fn paginated_read_retries_only_failed_cursor_page() {
     let mock = Mock::scripted(vec![
         Response::json(

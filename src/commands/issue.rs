@@ -45,11 +45,11 @@ fn resolve_issue_id(cli: &Cli, identifier: Option<&str>) -> Result<(), AppError>
     if value.get("issue").is_none_or(Value::is_null) {
         return Err(AppError::api(format!("issue {identifier} not found")));
     }
-    output.render(&value)
+    output.render_owned(value)
 }
 fn run(cli: &Cli, query: &str, vars: Value) -> Result<(), AppError> {
     let (c, o) = ctx(cli)?;
-    o.render(&c.query(query, vars)?)
+    o.render_owned(c.query(query, vars)?)
 }
 fn one(cli: &Cli, id: &str, field: &str) -> Result<(), AppError> {
     let q =
@@ -59,7 +59,7 @@ fn one(cli: &Cli, id: &str, field: &str) -> Result<(), AppError> {
     if value.get("issue").is_none_or(Value::is_null) {
         return Err(AppError::api(format!("issue {id} not found")));
     }
-    o.render(&value)
+    o.render_owned(value)
 }
 pub fn execute(cli: &Cli, command: IssueCommand) -> Result<(), AppError> {
     match command {
@@ -126,7 +126,7 @@ pub fn execute(cli: &Cli, command: IssueCommand) -> Result<(), AppError> {
                 })
                 .collect();
             let _ = id;
-            Output::new(cli.format.clone(), cli.full).render(&json!({"commits":commits}))
+            Output::new(cli.format.clone(), cli.full).render_owned(json!({"commits":commits}))
         }
         IssueCommand::Delete(a) => {
             delete_issue(cli, &resolve_issue_identifier(a.issue.as_deref())?)
@@ -170,8 +170,8 @@ fn query(cli: &Cli, a: QueryArgs, fields: Option<FieldPreset>, mine: bool) -> Re
     if a.unassigned {
         filter.insert("assignee".into(), json!({"id": null}));
     }
+    let (client, output) = ctx(cli)?;
     if mine {
-        let (client, _) = ctx(cli)?;
         let viewer = client.query("query Viewer { viewer { id } }", json!({}))?;
         let id = viewer
             .get("viewer")
@@ -188,15 +188,11 @@ fn query(cli: &Cli, a: QueryArgs, fields: Option<FieldPreset>, mine: bool) -> Re
             "query Issues($filter:IssueFilter,$first:Int,$after:String){issues(filter:$filter,first:$first,after:$after){nodes{id identifier title url priority state{name type} assignee{name}} pageInfo{hasNextPage endCursor}}}"
         }
     };
-    run(
-        cli,
-        q,
-        json!({"filter":filter,"first":a.limit,"after":null}),
-    )
+    output.render_owned(client.query(q, json!({"filter":filter,"first":a.limit,"after":null}))?)
 }
 fn mutate(cli: &Cli, q: &str, v: Value) -> Result<(), AppError> {
     let (c, o) = ctx(cli)?;
-    o.render(&c.mutation(q, v)?)
+    o.render_owned(c.mutation(q, v)?)
 }
 fn delete_issue(cli: &Cli, id: &str) -> Result<(), AppError> {
     let (c, o) = ctx(cli)?;
@@ -212,7 +208,7 @@ fn delete_issue(cli: &Cli, id: &str) -> Result<(), AppError> {
     {
         return Err(AppError::api("issue delete was not successful"));
     }
-    o.render(&value)
+    o.render_owned(value)
 }
 fn create(cli: &Cli, a: IssueCreateArgs) -> Result<(), AppError> {
     let title = a.title.ok_or_else(|| AppError::usage("--title required"))?;
@@ -289,13 +285,19 @@ fn attach(cli: &Cli, a: AttachArgs) -> Result<(), AppError> {
             a.filepath.display()
         )));
     }
-    let (client, _) = ctx(cli)?;
+    let (client, output) = ctx(cli)?;
     let url = client.upload(&a.filepath, a.public)?;
-    mutate(
-        cli,
+    let title = a.title.unwrap_or_else(|| {
+        a.filepath
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    });
+    output.render_owned(client.mutation(
         "mutation AttachmentCreate($input:AttachmentCreateInput!){attachmentCreate(input:$input){success attachment{id url title}}}",
-        json!({"input":{"issueId":a.issue,"url":url,"title":a.title.unwrap_or_else(|| a.filepath.file_name().unwrap_or_default().to_string_lossy().into_owned())}}),
-    )
+        json!({"input":{"issueId":a.issue,"url":url,"title":title}}),
+    )?)
 }
 fn relation(cli: &Cli, c: RelationCommand) -> Result<(), AppError> {
     match c {

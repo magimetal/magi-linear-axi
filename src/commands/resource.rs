@@ -60,7 +60,7 @@ fn run_impl(
     } else {
         client.mutation(query, variables)?
     };
-    out.render(&value)
+    out.render_owned(value)
 }
 
 fn vars(a: &crate::cli::ResourceArgs) -> Result<Value, AppError> {
