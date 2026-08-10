@@ -14,7 +14,7 @@ Agent-native Rust CLI for direct, non-interactive Linear GraphQL operations. Mod
 
 **Agents:** Use the [cross-platform setup prompt](docs/setup_prompt.md) to install `magi-linear-axi`, configure supported agent integrations and Agent Skill destinations, and verify authentication without exposing the Linear API key.
 
-Requires Rust 1.87+, a [Linear personal API key](https://linear.app/settings/api), and network access. Install Rust with official [rustup](https://rustup.rs/) if needed.
+Requires Rust 1.87+, a [Linear personal API key](https://linear.app/settings/account/security), and network access. Install Rust with official [rustup](https://rustup.rs/) if needed.
 
 Install from crates.io and configure authentication:
 

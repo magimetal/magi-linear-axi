@@ -11,7 +11,7 @@ Set up `magi-linear-axi` completely on this machine. Perform checks and installa
 
 Repository: https://github.com/magimetal/magi-linear-axi
 
-Linear API key page: https://linear.app/settings/api
+Linear API key page: https://linear.app/settings/account/security
 
 ### Security rules
 
@@ -103,7 +103,7 @@ Record installed semantic version for matching Agent Skill source.
 
 ### 5. Configure Linear API key
 
-Tell me to open https://linear.app/settings/api, create a personal API key, and keep page open.
+Tell me to open https://linear.app/settings/account/security, create a personal API key, and keep page open.
 
 Never ask me to paste key into chat. Capture it through hidden local terminal input. If execution environment cannot securely accept hidden input, print a local command that prompts without exposing key in shell history, then wait for my confirmation.
 
