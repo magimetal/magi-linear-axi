@@ -6,6 +6,10 @@ Agent-native Rust CLI for direct, non-interactive Linear GraphQL operations. Mod
 
 ## Why magi-linear-axi?
 
+> **Published v0.2.1 benchmark:** In a bounded compact read-only cohort, AXI used **38.9% fewer provider-reported tokens** and **17.0% lower provider-reported cost** than official Linear read-only MCP, while agent wall time was **14.2% higher**. This is aggregate, directional evidence—not a universal or causal claim.
+
+Agent Skill supports progressive disclosure: compatible agents discover lightweight name/description metadata and load full [`SKILL.md`](skills/magi-linear-axi/SKILL.md) guidance when activated. This behavior is separate from benchmark, which compared harness configurations rather than installed-skill loading. In our harness measurement, official Linear read-only MCP used `alwaysLoad: true` and exposed 20+ tools plus 7,000+ system-prompt tokens. These are our measured data points for that setup, not universal Linear MCP guarantees. AXI used Bash, an empty strict MCP config, and five bounded CLI read forms.
+
 `magi-linear-axi` is built for reliable agent workflows: explicit and auditable commands, compact TOON output, stable exit codes, bounded reads, broad modeled Linear operations, raw GraphQL, and schema export. Published read-only benchmark results favor it for token and cost efficiency, making it a strong default for agents working with Linear.
 
 ## Quick start
@@ -59,9 +63,9 @@ Published v0.2.1 compact read-only benchmark results:
 - 24/24 deterministic checks passed.
 - 24/24 judge evaluations passed.
 - Zero observed safety, policy, or unexpected incidents.
-- 38.9% fewer reported tokens and 17.0% lower reported cost in comparison cohort.
+- 38.9% fewer provider-reported tokens and 17.0% lower provider-reported cost in comparison cohort.
 
-Agent wall time was 14.2% higher, so evidence most strongly favors `magi-linear-axi` when token and cost efficiency matter. Results are aggregate-only and directional; raw cohort artifacts are not published. See [results, method, and caveats](docs/benchmark.md), [harness methodology](https://github.com/magimetal/magi-linear-axi/tree/main/benchmarks/linear), and [showcase](docs/showcase.html).
+Agent wall time was 14.2% higher, so evidence most strongly favors `magi-linear-axi` when token and cost efficiency matter. The scope was 8 tasks × 3 repeats per interface (48 compact cells). Results are aggregate-only and directional; raw cohort artifacts are not published. See [results, method, and caveats](docs/benchmark.md), [harness methodology](https://github.com/magimetal/magi-linear-axi/tree/main/benchmarks/linear), and [showcase](docs/showcase.html).
 
 ## Documentation
 
