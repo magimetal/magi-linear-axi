@@ -6,6 +6,8 @@ Agent-native Rust CLI for direct, non-interactive Linear GraphQL operations. Mod
 
 ## Why magi-linear-axi?
 
+`magi-linear-axi` follows the [Agent eXperience Interface (AXI) methodology](https://axi.md/): designing agent-facing CLIs for reliable task completion through token-efficient structured output, deterministic non-interactive execution, fewer avoidable round trips, and actionable recovery.
+
 > **Published v0.2.1 benchmark:** In a bounded compact read-only cohort, AXI used **38.9% fewer provider-reported tokens** and **17.0% lower provider-reported cost** than official Linear read-only MCP, while agent wall time was **14.2% higher**. This is aggregate, directional evidence—not a universal or causal claim.
 
 `magi-linear-axi` is built for reliable agent workflows: explicit and auditable commands, compact TOON output, stable exit codes, bounded reads, broad modeled Linear operations, raw GraphQL, and schema export. Published read-only benchmark results favor it for token and cost efficiency, making it a strong default for agents working with Linear.
