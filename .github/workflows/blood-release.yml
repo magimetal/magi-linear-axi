@@ -1,0 +1,98 @@
+name: blood-release
+# A tag such as blood-v0.2.3-alpha.1 builds the Blood programs and creates a draft prerelease.
+# A branch push that changes this file only builds them.
+on:
+  push:
+    branches: ['**']
+    tags: ['blood-v*']
+    paths: ['.github/workflows/blood-release.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, target: macos-arm64 }
+          - { runner: ubuntu-24.04, target: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, target: linux-arm64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      # Programs must also run on processors older than the build machine.
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.87.0
+      - name: Install Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check and test
+        working-directory: blood
+        run: |
+          blood pkg fetch
+          blood check
+          blood test
+      - name: Build and run contract tests
+        run: sh blood/scripts/contract.sh
+      - name: Compare with the Rust version
+        run: |
+          cargo build --release --locked
+          python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/build/magi-linear-axi
+      - name: Package the tested program
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          version=dev
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#blood-v}"
+            crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            case "$version" in "$crate"-*) ;; *) echo "tag $GITHUB_REF_NAME does not match version $crate" >&2; exit 1 ;; esac
+          fi
+          name="magi-linear-axi-blood-$version-$TARGET"
+          mkdir -p "dist/$name/licenses/blood"
+          cp blood/build/magi-linear-axi blood/README.md LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
+          toolchain="$HOME/.blood/toolchains/v0.0.22"
+          cp "$toolchain/LICENSE" "$toolchain/THIRD-PARTY-NOTICES.md" "$toolchain/UNICODE-LICENSE.txt" "dist/$name/licenses/blood/"
+          COPYFILE_DISABLE=1 tar -czf "dist/$name.tar.gz" -C dist "$name"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          cmp blood/build/magi-linear-axi "$RUNNER_TEMP/unpacked/$name/magi-linear-axi"
+          "$RUNNER_TEMP/unpacked/$name/magi-linear-axi" --version
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "newest glibc symbol: $(objdump -T blood/build/magi-linear-axi | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          cd dist
+          [ "$(ls *.tar.gz | wc -l)" -eq 3 ]
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease \
+            --title "magi-linear-axi in Blood ${GITHUB_REF_NAME#blood-v} (experimental)" \
+            --notes "Draft: check the files before you publish." *.tar.gz SHA256SUMS.txt
