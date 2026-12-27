@@ -38,7 +38,9 @@ jobs:
           blood check
           blood test
       - name: Build and run contract tests
-        run: sh blood/scripts/contract.sh
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then export BLOOD_CC="$GITHUB_WORKSPACE/blood/scripts/cc-linux.sh"; fi
+          sh blood/scripts/contract.sh
       - name: Compare with the Rust version
         run: |
           cargo build --release --locked
@@ -73,9 +75,34 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  oldest-linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: linux-x86_64 }
+          - { runner: ubuntu-22.04-arm, target: linux-arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+      - name: Run the packaged program
+        run: |
+          set -eu
+          ldd --version | head -1
+          tar -xzf *.tar.gz
+          program=$(echo "$PWD"/magi-linear-axi-blood-*/magi-linear-axi)
+          "$program" --version
+          "$program" --format json
+          code=0
+          "$program" issue view --nope || code=$?
+          [ "$code" -eq 2 ]
+
   draft:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, oldest-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
