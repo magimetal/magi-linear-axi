@@ -16,6 +16,28 @@ jobs:
       - run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - run: cargo build --release --locked
 
+  blood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.87.0
+      - name: Install Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check and test
+        working-directory: blood
+        run: |
+          blood pkg fetch
+          blood check
+          blood test
+      - run: sh blood/scripts/contract.sh
+      - run: cargo build --release --locked
+      - run: python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/build/magi-linear-axi
+
   node-linear-benchmark:
     runs-on: ubuntu-latest
     defaults:

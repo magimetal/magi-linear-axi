@@ -1,0 +1,71 @@
+namespace axi.output
+
+/// Longest string, in Unicode code points, that default output prints in full.
+pub const MAX_CHARS: u64 = 240
+
+@derive(Copy)
+pub struct Style {
+    pub json: bool
+    pub full: bool
+}
+
+/// Shortens every long string value; object keys stay as they are.
+pub fn shorten(n: axi.json.Node) -> axi.json.Node {
+    match n {
+        .Str(value) => .Str(shorten_text(value))
+        .List(items) => {
+            let out: Vec<axi.json.Node> = []
+            for item in items { out.push(shorten(item)) }
+            .List(out)
+        }
+        .Object(fields) => {
+            let out: Vec<axi.json.Field> = []
+            for f in fields { out.push(axi.json.Field { key: f.key.clone(), value: shorten(f.value) }) }
+            .Object(out)
+        }
+        _ => n.clone()
+    }
+}
+
+fn shorten_text(value: str) -> str {
+    if value.len() <= MAX_CHARS { return value.clone() }
+    let count: u64 = 0
+    let cut: u64 = 0
+    for c in value.chars() {
+        if count < MAX_CHARS { cut += std.text.from_scalar(c).len() }
+        count += 1
+    }
+    if count <= MAX_CHARS { return value.clone() }
+    "${value[0..cut]}… [truncated, $count chars]"
+}
+
+pub fn format(n: axi.json.Node, style: Style) -> str {
+    let shown = if style.full { n.clone() } else { shorten(n) }
+    if style.json { axi.json.compact(shown) } else { axi.toon.encode(shown) }
+}
+
+pub fn line(content: str) needs { std.sys.Stdio } fails { axi.fault.Fault } { text("$content\n")? }
+
+/// Writes `content` to stdout as it is.
+pub fn text(content: str) needs { std.sys.Stdio } fails { axi.fault.Fault } {
+    std.sys.Stdio.write_out(content) catch {
+        std.sys.IoError { kind, .. } => fail axi.fault.Fault { kind: .Output, message: "cannot write output: $kind" }
+    }
+}
+
+pub fn render(n: axi.json.Node, style: Style) needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+    let start = std.sys.Clock.now()
+    line(format(n, style))?
+    axi.timing.record("render", axi.timing.since(start))
+}
+
+/// Prints the structured error on stdout and the one-line diagnostic on stderr.
+pub fn report(f: axi.fault.Fault, json: bool) needs { std.sys.Stdio } {
+    let fields: Vec<axi.json.Field> = []
+    axi.json.put(mut fields, "type", axi.json.text(f.kind.label()))
+    axi.json.put(mut fields, "code", axi.json.number(f.exit_code().to_u64()))
+    axi.json.put(mut fields, "message", axi.json.text(f.message))
+    let body = axi.json.object("error", .Object(fields))
+    line(format(body, Style { json, full: true })) catch { axi.fault.Fault { .. } => {} }
+    std.sys.Stdio.eprintln("error[type=${f.kind.label()}, code=${f.exit_code()}]: ${f.message}")
+}

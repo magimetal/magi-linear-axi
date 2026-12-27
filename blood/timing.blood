@@ -1,0 +1,17 @@
+namespace axi.timing
+
+/// Appends one event to the file named by `MAGI_LINEAR_TIMING_FILE`. Timing is diagnostic only, so a
+/// missing variable or a failed write is ignored.
+pub fn record(component: str, millis: u64) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = std.sys.Env.var("MAGI_LINEAR_TIMING_FILE") else { return }
+    try {
+        let fd = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, "{\"component\":\"$component\",\"durationMs\":$millis}\n")?
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+}
+
+/// Whole milliseconds since `start`, a reading of `std.sys.Clock.now`.
+pub fn since(start: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - start) / 1_000_000 }

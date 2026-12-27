@@ -1,0 +1,131 @@
+namespace axi.cli
+
+/// `--title <TITLE>`, `--web`, `<ISSUE>` or `[ID_OR_NAME]...`; `required` picks a positional's brackets.
+pub fn Arg.label(a: Arg, required: bool) -> str {
+    let dots = if a.is_positional() && a.many { "..." } else { "" }
+    if a.is_positional() {
+        return if required { "<${a.metavar}>$dots" } else { "[${a.metavar}]$dots" }
+    }
+    if a.takes_value() { "--${a.long} <${a.metavar}>" } else { "--${a.long}" }
+}
+
+pub fn Arg.shown(a: Arg) -> str { a.label(a.required) }
+
+fn pad(mut out: str, count: u64) { out.push(std.text.repeat(" ", count)) }
+
+fn notes(a: Arg) -> str needs { std.sys.Env } {
+    let parts: Vec<str> = []
+    if a.help.len() > 0 { parts.push(a.help.clone()) }
+    if a.env.len() > 0 { parts.push("[env: ${a.env}=${std.sys.Env.var(a.env) ?? ""}]") }
+    if a.default.len() > 0 { parts.push("[default: ${a.default}]") }
+    if a.choices.len() > 0 { parts.push("[possible values: ${std.text.join(a.choices, ", ")}]") }
+    std.text.join(parts, " ")
+}
+
+pub fn help(c: Cmd) -> str needs { std.sys.Env } {
+    let out = ""
+    if c.about.len() > 0 { out.push("${c.about}\n\n") }
+    out.push("${usage(c, [], required_ids(c))}\n")
+    if c.subs.len() > 0 {
+        out.push("\nCommands:\n")
+        let width: u64 = 2
+        for s in c.subs { width = std.num.max(width, s.name.len()) }
+        for s in c.subs {
+            out.push("  ${s.name}")
+            pad(mut out, width + 2 - s.name.len())
+            out.push("${s.about}\n")
+        }
+    }
+    let operands: Vec<Arg> = []
+    let options: Vec<Arg> = []
+    for a in c.args {
+        if a.is_positional() { operands.push(a.clone()) } else { options.push(a.clone()) }
+    }
+    if operands.len() > 0 {
+        out.push("\nArguments:\n")
+        let width: u64 = 2
+        for a in operands { width = std.num.max(width, a.shown().len()) }
+        for a in operands {
+            let label = a.shown()
+            out.push("  $label")
+            pad(mut out, width + 2 - label.len())
+            out.push("${notes(a)}\n")
+        }
+    }
+    options.sort_by { a, b => if a.order == b.order { std.text.cmp(sort_key(a), sort_key(b)) } else { a.order.cmp(b.order) } }
+    out.push("\nOptions:\n")
+    let width: u64 = 2
+    for a in options { width = std.num.max(width, a.shown().len()) }
+    for a in options {
+        let label = a.shown()
+        out.push(if a.short.len() > 0 { "  -${a.short}, $label" } else { "      $label" })
+        pad(mut out, width + 2 - label.len())
+        out.push("${notes(a)}\n")
+    }
+    out
+}
+
+fn sort_key(a: Arg) -> str {
+    if a.short.len() > 0 { "${a.short}0" } else { a.long.clone() }
+}
+
+pub fn required_ids(c: Cmd) -> Vec<str> {
+    let ids: Vec<str> = []
+    for a in c.args {
+        if a.required { ids.push(a.id.clone()) }
+    }
+    ids
+}
+
+pub fn Cmd.find(c: Cmd, id: str) -> Option<view Arg> {
+    for i in 0..c.args.len() {
+        if c.args[i].id == id { return .Some(c.args[i]) }
+    }
+    .None
+}
+
+fn group_label(c: Cmd, group: str) -> str {
+    let parts: Vec<str> = []
+    for a in c.args {
+        if a.group == group && !a.global { parts.push(if a.is_positional() { a.metavar.clone() } else { a.shown() }) }
+    }
+    "<${std.text.join(parts, "|")}>"
+}
+
+fn add_once(mut list: Vec<str>, item: str) {
+    if !list.contains(item) { list.push(item.clone()) }
+}
+
+/// The usage line. With no `used` ids it is the general form; otherwise it lists the options in use.
+/// An id in `used` may also name an argument group.
+pub fn usage(c: Cmd, used: Vec<str>, required: Vec<str>) -> str {
+    let out = "Usage: ${c.bin}"
+    let ids: Vec<str> = []
+    for id in required {
+        if c.find(id) is .Some(a) {
+            if a.depends.len() > 0 { ids.push(a.depends.clone()) }
+        }
+        ids.push(id.clone())
+    }
+    for id in used { ids.push(id.clone()) }
+    let groups: Vec<str> = []
+    for id in ids {
+        if c.find(id).is_none() { add_once(mut groups, id) }
+    }
+    if used.len() == 0 { out.push(" [OPTIONS]") }
+    let options: Vec<str> = []
+    for id in ids {
+        if c.find(id) is .Some(a) {
+            if !a.is_positional() && !groups.contains(a.group) { add_once(mut options, a.label(true)) }
+        }
+    }
+    for text in options { out.push(" $text") }
+    for group in groups { out.push(" ${group_label(c, group)}") }
+    for a in c.args {
+        if a.is_positional() && !groups.contains(a.group) { out.push(" ${a.label(ids.contains(a.id))}") }
+    }
+    if c.subs.len() > 0 {
+        if c.sub_required { out.push(" <COMMAND>") } else if used.len() == 0 { out.push(" [COMMAND]") }
+    }
+    out
+}

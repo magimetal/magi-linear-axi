@@ -23,6 +23,16 @@ cargo deny check advisories
 
 Integration tests use local TCP GraphQL mocks, temporary homes, and fake credentials; they do not need Linear access. CI currently validates Ubuntu.
 
+## Blood version
+
+The experimental Blood implementation in [`blood/`](https://github.com/magimetal/magi-linear-axi/tree/main/blood) has its own package, lockfile and CI job. The Rust crate does not depend on it. When the CLI contract changes, update both versions, then run:
+
+```sh
+sh blood/scripts/contract.sh
+cargo build --release --locked
+python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/build/magi-linear-axi
+```
+
 ## Benchmark harness
 
 Read-only AXI-versus-MCP harness lives in [`benchmarks/linear`](https://github.com/magimetal/magi-linear-axi/tree/main/benchmarks/linear) and requires Node 22.12+ for local development. Offline harness tests use fake fixtures:

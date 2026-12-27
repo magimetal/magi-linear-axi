@@ -67,6 +67,10 @@ Published v0.2.1 compact read-only benchmark results:
 
 Agent wall time was 14.2% higher, so evidence most strongly favors `magi-linear-axi` when token and cost efficiency matter. The scope was 8 tasks × 3 repeats per interface (48 compact cells). Results are aggregate-only and directional; raw cohort artifacts are not published. See [results, method, and caveats](docs/benchmark.md), [harness methodology](https://github.com/magimetal/magi-linear-axi/tree/main/benchmarks/linear), and [showcase](docs/showcase.html).
 
+## Experimental Blood version
+
+A second implementation in [Blood](https://blood-lang.org) lives in [`blood/`](https://github.com/magimetal/magi-linear-axi/tree/main/blood). It is separate from the Rust crate and is not for production use: Blood is pre-alpha and its TLS is unaudited.
+
 ## Documentation
 
 - [CLI reference](docs/reference.md): contract, configuration, commands, raw GraphQL, setup, completions.

@@ -1,0 +1,43 @@
+namespace axi.fault
+
+/// The error categories printed on stderr and in the structured stdout error.
+@derive(Copy, Eq)
+pub enum Kind {
+    Usage
+    Auth
+    Config
+    Network
+    Api
+    Output
+}
+
+/// A command failure. Usage failures exit 2 and every other kind exits 1.
+pub struct Fault {
+    pub kind: Kind
+    pub message: str
+}
+
+pub fn Kind.label(k: Kind) -> str {
+    match k {
+        .Usage => "usage"
+        .Auth => "auth"
+        .Config => "config"
+        .Network => "network"
+        .Api => "api"
+        .Output => "output"
+    }
+}
+
+pub fn Fault.exit_code(f: Fault) -> u8 {
+    if f.kind == .Usage { 2 } else { 1 }
+}
+
+pub fn usage(message: str) -> Fault { Fault { kind: .Usage, message: message.clone() } }
+
+pub fn auth(message: str) -> Fault { Fault { kind: .Auth, message: message.clone() } }
+
+pub fn config(message: str) -> Fault { Fault { kind: .Config, message: message.clone() } }
+
+pub fn network(message: str) -> Fault { Fault { kind: .Network, message: message.clone() } }
+
+pub fn api(message: str) -> Fault { Fault { kind: .Api, message: message.clone() } }

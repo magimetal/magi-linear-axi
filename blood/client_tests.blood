@@ -1,0 +1,27 @@
+namespace axi.client
+
+test "only loopback hosts count as loopback" {
+    for url in ["http://127.0.0.1:9/graphql", "http://localhost", "http://LOCALHOST:1/x", "http://[::1]:9/x"] { assert is_loopback(url) }
+    for url in ["http://localhost.evil.test/", "http://127.0.0.1@evil.test/", "http://evil.test/127.0.0.1", "http://evil.test#localhost", "http://10.0.0.1/"] { assert !is_loopback(url) }
+}
+
+test "a remote endpoint must use HTTPS" {
+    assert (try Client.new("http://evil.test/graphql", "k")).is_err()
+    assert (try Client.new("https://api.linear.app/graphql", "k")).is_ok()
+    assert (try Client.new("http://127.0.0.1:9/graphql", "k")).is_ok()
+}
+
+test "the token and anything shaped like a key are hidden" {
+    assert sanitize("a secret b lin_api_abc123, c", "secret") == "a [redacted] b [redacted-token], c"
+}
+
+test "only reads are retried, and only after a transient failure" {
+    for code in [500u16, 502, 503, 504] {
+        let f = Failure { status: .Some(code), detail: "", transient: false }
+        assert should_retry(f, .Read)
+        assert !should_retry(f, .Write)
+    }
+    assert !should_retry(Failure { status: .Some(429), detail: "", transient: false }, .Read)
+    assert should_retry(Failure { status: .None, detail: "", transient: true }, .Read)
+    assert !should_retry(Failure { status: .None, detail: "", transient: true }, .Write)
+}

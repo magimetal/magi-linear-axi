@@ -1,0 +1,49 @@
+namespace axi.commands
+
+/// Builds the client from the endpoint layers and the environment key.
+pub fn connect(p: axi.cli.Parsed) -> axi.client.Client needs { std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+    let endpoint = axi.config.endpoint(p.text("endpoint"))?
+    let token = axi.config.api_key()?
+    axi.client.Client.new(endpoint, token)?
+}
+
+pub fn style(p: axi.cli.Parsed) -> axi.output.Style {
+    axi.output.Style { json: (p.text("format") ?? "toon") == "json", full: p.flag("full") }
+}
+
+pub fn show(p: axi.cli.Parsed, n: axi.json.Node) needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+    axi.output.render(n, style(p))?
+}
+
+/// Runs one document and prints its data.
+pub fn send(p: axi.cli.Parsed, query: str, variables: Vec<axi.json.Field>, access: axi.client.Access) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let client = connect(p)?
+    show(p, client.request(query, variables, access)?)?
+}
+
+pub fn read_stdin() -> str needs { std.sys.Stdio } fails { axi.fault.Fault } {
+    try {
+        std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+    } catch {
+        std.sys.IoError { kind, .. } => fail axi.fault.usage("cannot read stdin: $kind")
+        std.Malformed { .. } => fail axi.fault.usage("stream did not contain valid UTF-8")
+    }
+}
+
+/// Opens `url` in the browser or the Linear app and says whether the opener succeeded.
+pub fn open_url(url: str) -> bool needs { std.sys.Process } fails { axi.fault.Fault } {
+    let cmd = match std.os.target() {
+        .MacOs => std.sys.Command { args: [url.clone()], ..std.sys.command("open") }
+        .Windows => std.sys.Command { args: ["/C", "start", url.clone()], ..std.sys.command("cmd") }
+        _ => std.sys.Command { args: [url.clone()], ..std.sys.command("xdg-open") }
+    }
+    let done = std.sys.Process.run_status(std.sys.Command { stdout: .Inherit, stderr: .Inherit, ..cmd }) catch {
+        std.sys.IoError { path, kind } => fail axi.fault.usage("$path: $kind")
+    }
+    done.status is .Code(0)
+}
+
+pub fn workspace(p: axi.cli.Parsed) -> str fails { axi.fault.Fault } {
+    let .Some(name) = p.text("workspace") else { fail axi.fault.usage("--workspace required for browser opening") }
+    name
+}

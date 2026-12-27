@@ -1,0 +1,203 @@
+namespace axi.setup
+
+const OPENCODE: str = r#"export const LinearAxiPlugin = async ({ $, directory }) => {
+  return {
+    "experimental.chat.system.transform": async (_input, output) => {
+      const result = await $`${@EXECUTABLE@} --format toon`.cwd(directory).quiet().nothrow();
+      if (result.exitCode === 0) {
+        const context = result.stdout.toString().trim().slice(0, 8192);
+        if (context) output.system.push(context);
+      }
+    },
+  };
+};
+"#
+
+const PI: str = r#"import { spawn } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const executable = __EXECUTABLE__;
+let cachedContext = "";
+
+function loadContext(cwd: string): Promise<string> {
+  return new Promise((resolve) => {
+    let output = "";
+    let settled = false;
+    let timeout: ReturnType<typeof setTimeout>;
+    const finish = (context: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(context);
+    };
+    let child;
+    try {
+      child = spawn(executable, ["--format", "toon"], {
+        cwd,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      finish("");
+      return;
+    }
+    timeout = setTimeout(() => {
+      child.kill();
+      finish("");
+    }, 3000);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      output += chunk.slice(0, Math.max(0, 8192 - output.length));
+    });
+    child.on("error", () => finish(""));
+    child.on("close", (code) => {
+      finish(code === 0 ? output.trim().slice(0, 8192) : "");
+    });
+  });
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.on("session_start", async (_event, ctx) => {
+    cachedContext = await loadContext(ctx.cwd);
+  });
+  pi.on("before_agent_start", async (event) => {
+    return cachedContext
+      ? { systemPrompt: `${event.systemPrompt}\n\n${cachedContext}` }
+      : undefined;
+  });
+}
+"#
+
+fn expected(path: str, what: str) -> axi.fault.Fault { axi.fault.config("$path: expected $what") }
+
+/// The text of a config file, or nothing when there is no such file.
+fn read_config(path: str) -> str needs { std.sys.Fs } fails { axi.fault.Fault } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return "" }
+            fail axi.fault.config("cannot read config $path: $kind")
+        }
+        std.Malformed { .. } => fail axi.fault.config("cannot read config $path: stream did not contain valid UTF-8")
+    }
+}
+
+fn is_managed(command: str) -> bool {
+    if std.path.file_name_view(command) is .Some(name) { name == axi.cli.BIN } else { false }
+}
+
+/// Points the first hook of this program at `executable`, drops its duplicates and keeps all others.
+fn repair(hooks: Vec<axi.json.Node>, executable: str, mut found: bool) -> Vec<axi.json.Node> {
+    let kept: Vec<axi.json.Node> = []
+    for hook in hooks {
+        let command = hook.member_or_null("command").as_text() ?? ""
+        if !is_managed(command) {
+            kept.push(hook.clone())
+            continue
+        }
+        if found { continue }
+        found = true
+        if hook is .Object(fields) {
+            let copy = fields.clone()
+            axi.json.put(mut copy, "command", axi.json.text(executable))
+            kept.push(.Object(copy))
+        }
+    }
+    kept
+}
+
+/// Adds the session-start hook to `settings`. Claude Code nests its hooks in groups; Codex does not.
+fn merge_hooks(path: str, settings: axi.json.Node, executable: str, nested: bool) -> axi.json.Node fails { axi.fault.Fault } {
+    let .Object(fields) = settings else { fail expected(path, "object") }
+    let top = fields.clone()
+    let hooks: axi.json.Node = if settings.get("hooks") is .Some(value) { value.to_owned() } else { .Object([]) }
+    let .Object(event_fields) = hooks else { fail expected(path, "hooks object") }
+    let events = event_fields.clone()
+    let session: axi.json.Node = if hooks.get("SessionStart") is .Some(value) { value.to_owned() } else { .List([]) }
+    let .List(entries) = session else { fail expected(path, "hooks.SessionStart array") }
+    let found = false
+    let kept: Vec<axi.json.Node> = []
+    if nested {
+        for entry in entries {
+            let copy = entry.clone()
+            if entry.member_or_null("hooks") is .List(group) { copy = with_member(entry, "hooks", .List(repair(group, executable, mut found))) }
+            kept.push(move copy)
+        }
+    } else {
+        kept = repair(entries, executable, mut found)
+    }
+    if !found {
+        let command = axi.json.member("command", axi.json.text(executable))
+        if nested {
+            kept.push(axi.json.object("hooks", .List([.Object([axi.json.member("type", axi.json.text("command")), move command])])))
+        } else {
+            kept.push(.Object([move command]))
+        }
+    }
+    axi.json.put(mut events, "SessionStart", .List(kept))
+    axi.json.put(mut top, "hooks", .Object(events))
+    .Object(top)
+}
+
+fn with_member(n: axi.json.Node, key: str, move value: axi.json.Node) -> axi.json.Node {
+    let .Object(fields) = n else { return n.clone() }
+    let copy = fields.clone()
+    axi.json.put(mut copy, key, move value)
+    .Object(copy)
+}
+
+fn write_hooks(path: str, executable: str, nested: bool) needs { std.sys.Fs } fails { axi.fault.Fault } {
+    let source = "{}"
+    if std.sys.Fs.exists(path) ?? true { source = read_config(path)? }
+    let settings = axi.json.parse(source) catch {
+        axi.json.Invalid { detail } => fail axi.fault.config("cannot parse config $path: $detail")
+    }
+    axi.config.write_file(path, axi.json.pretty(merge_hooks(path, settings, executable, nested)?))?
+}
+
+/// The Codex config with hooks switched on; comments and layout stay as they are.
+fn enable_codex_hooks(path: str, source: str) -> str fails { axi.fault.Fault } {
+    toml.parse(source) catch {
+        toml.Error { line, col, msg, .. } => fail axi.fault.config("cannot parse config $path: line $line, column $col: $msg")
+    }
+    toml.set_value(source, "features.hooks", "true") catch { _ => fail expected(path, "features table") }
+}
+
+fn setup_codex(home: str, executable: str) needs { std.sys.Fs } fails { axi.fault.Fault } {
+    let path = std.path.join(home, ".codex/config.toml")
+    let content = enable_codex_hooks(path, read_config(path)?)?
+    write_hooks(std.path.join(home, ".codex/hooks.json"), executable, false)?
+    axi.config.write_file(path, content)?
+}
+
+fn pi_root(chosen: Option<str>) -> str needs { std.sys.Env } {
+    if chosen is .Some(root) { return std.path.join(root, ".pi/agent") }
+    if std.sys.Env.var("PI_CODING_AGENT_DIR") is .Some(dir) {
+        if dir.len() > 0 { return dir.clone() }
+    }
+    std.path.join(std.sys.Env.var("HOME") ?? "", ".pi/agent")
+}
+
+/// The absolute path of this program, for hooks that must not depend on `PATH`.
+fn executable_path() -> str needs { std.sys.Process, std.sys.Fs } fails { axi.fault.Fault } {
+    try {
+        let path = std.sys.Process.self_path()?
+        if std.path.is_abs(path) { path } else { std.sys.Fs.resolve(path)? }
+    } catch {
+        std.sys.IoError { kind, .. } => fail axi.fault.config("cannot resolve current executable: $kind")
+    }
+}
+
+pub fn run(p: axi.cli.Parsed) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+    let executable = executable_path()?
+    let literal = axi.json.quote(executable)
+    let chosen = p.text("path")
+    let home = chosen ?? std.sys.Env.var("HOME") ?? "."
+    let all = !p.flag("claude") && !p.flag("codex") && !p.flag("opencode") && !p.flag("pi")
+    if all || p.flag("claude") { write_hooks(std.path.join(home, ".claude/settings.json"), executable, true)? }
+    if all || p.flag("codex") { setup_codex(home, executable)? }
+    if all || p.flag("opencode") {
+        axi.config.write_file(std.path.join(home, ".config/opencode/plugins/magi-linear-axi.js"), OPENCODE.replace("@EXECUTABLE@", literal))?
+    }
+    if all || p.flag("pi") {
+        axi.config.write_file(std.path.join(pi_root(chosen), "extensions/magi-linear-axi.ts"), PI.replace("__EXECUTABLE__", literal))?
+    }
+}

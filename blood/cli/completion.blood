@@ -1,0 +1,425 @@
+namespace axi.completion
+
+const SEP: str = "__subcmd__"
+
+/// Generated text with the name that decides its position.
+struct Section {
+    key: str
+    text: str
+}
+
+struct Candidate {
+    text: str
+    tip: str
+    is_option: bool
+}
+
+/// The completion script for `shell`, byte for byte as clap_complete 4.6.8 writes it. Nothing is
+/// escaped because no name or help text in the schema has a character that is special to a shell.
+pub fn script(root: axi.cli.Cmd, shell: str) -> str {
+    if shell == "bash" { return bash(root) }
+    if shell == "elvish" { return elvish(root) }
+    if shell == "fish" { return fish(root) }
+    if shell == "powershell" { return powershell(root) }
+    zsh(root)
+}
+
+/// Options and flags, with the ones that take a value first.
+fn named(c: axi.cli.Cmd) -> Vec<axi.cli.Arg> {
+    let out: Vec<axi.cli.Arg> = []
+    for with_value in [true, false] {
+        for a in c.args {
+            if !a.is_positional() && a.takes_value() == with_value { out.push(a.clone()) }
+        }
+    }
+    out
+}
+
+fn joined(mut sections: Vec<Section>) -> str {
+    sections.sort_by { a, b => a.key.cmp(b.key) }
+    let lines: Vec<str> = []
+    for s in sections { lines.push(s.text.clone()) }
+    std.text.join(lines, "\n")
+}
+
+fn bash_words(c: axi.cli.Cmd) -> str {
+    let words: Vec<str> = []
+    for a in c.args {
+        if a.short.len() > 0 { words.push("-${a.short}") }
+    }
+    for a in c.args {
+        if !a.is_positional() { words.push("--${a.long}") }
+    }
+    for a in c.args {
+        if a.is_positional() {
+            for choice in a.choices { words.push(choice.clone()) }
+        }
+    }
+    for s in c.subs { words.push(s.name.clone()) }
+    std.text.join(words, " ")
+}
+
+fn bash_values(c: axi.cli.Cmd) -> str {
+    let out = ""
+    for a in c.args {
+        if a.is_positional() || !a.takes_value() { continue }
+        let reply = if a.choices.len() > 0 {
+            r#"$(compgen -W "@WORDS@" -- "${cur}")"#.replace("@WORDS@", std.text.join(a.choices, " "))
+        } else {
+            r#"$(compgen -f "${cur}")"#
+        }
+        let names: Vec<str> = ["--${a.long}"]
+        if a.short.len() > 0 { names.push("-${a.short}") }
+        for name in names {
+            out.push("\n                $name)\n                    COMPREPLY=($reply)\n                    return 0\n                    ;;")
+        }
+    }
+    out
+}
+
+fn bash_case(c: axi.cli.Cmd, label: str, level: u64) -> str {
+    r#"        @LABEL@)
+            opts="@OPTS@"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq @LEVEL@ ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in@VALUES@
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;"#.replace("@LABEL@", label).replace("@OPTS@", bash_words(c)).replace("@LEVEL@", "$level").replace("@VALUES@", bash_values(c))
+}
+
+/// Collects the word-to-state cases and the state bodies below `c`. The two use different names for the
+/// program itself, as the original generator does.
+fn bash_walk(c: axi.cli.Cmd, state: str, path: str, level: u64, mut cases: Vec<str>, mut bodies: Vec<Section>) {
+    for s in c.subs {
+        let next = "$state$SEP${s.name.replace("-", SEP)}"
+        let key = "$path$SEP${s.name}"
+        cases.push("            $state,${s.name})\n                cmd=\"$next\"\n                ;;")
+        bodies.push(Section { key: key.clone(), text: bash_case(s, key.replace("-", SEP), level) })
+        bash_walk(s, next, key, level + 1, mut cases, mut bodies)
+    }
+}
+
+fn bash(root: axi.cli.Cmd) -> str {
+    let state = root.name.replace("-", "__")
+    let cases: Vec<str> = []
+    let bodies: Vec<Section> = []
+    bash_walk(root, state, root.name, 2, mut cases, mut bodies)
+    cases.sort()
+    r#"_@BIN@() {
+    local i cur prev opts cmd
+    COMPREPLY=()
+    if [[ "${BASH_VERSINFO[0]}" -ge 4 ]]; then
+        cur="$2"
+    else
+        cur="${COMP_WORDS[COMP_CWORD]}"
+    fi
+    prev="$3"
+    cmd=""
+    opts=""
+
+    for i in "${COMP_WORDS[@]:0:COMP_CWORD}"
+    do
+        case "${cmd},${i}" in
+            ",$1")
+                cmd="@STATE@"
+                ;;
+@CASES@
+            *)
+                ;;
+        esac
+    done
+
+    case "${cmd}" in
+@ROOT@
+@BODIES@
+    esac
+}
+
+if [[ "${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VERSINFO[1]}" -ge 4 || "${BASH_VERSINFO[0]}" -gt 4 ]]; then
+    complete -F _@BIN@ -o nosort -o bashdefault -o default @BIN@
+else
+    complete -F _@BIN@ -o bashdefault -o default @BIN@
+fi
+"#.replace("@BIN@", root.name).replace("@STATE@", state).replace("@CASES@", std.text.join(cases, "\n")).replace("@ROOT@", bash_case(root, state, 1)).replace("@BODIES@", joined(mut bodies))
+}
+
+fn tip(text: str, fallback: str) -> str { if text.len() > 0 { text.clone() } else { fallback.clone() } }
+
+fn candidates(c: axi.cli.Cmd) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    for a in named(c) {
+        if a.short.len() > 0 { out.push(Candidate { text: "-${a.short}", tip: tip(a.help, a.short), is_option: true }) }
+        out.push(Candidate { text: "--${a.long}", tip: tip(a.help, a.long), is_option: true })
+    }
+    for s in c.subs { out.push(Candidate { text: s.name.clone(), tip: tip(s.about, s.name), is_option: false }) }
+    out
+}
+
+fn elvish_walk(c: axi.cli.Cmd, mut out: str) {
+    out.push("        &'${c.bin.replace(" ", ";")}'= {\n")
+    for one in candidates(c) { out.push("            cand ${one.text} '${one.tip}'\n") }
+    out.push("        }\n")
+    for s in c.subs { elvish_walk(s, mut out) }
+}
+
+fn elvish(root: axi.cli.Cmd) -> str {
+    let cases = ""
+    elvish_walk(root, mut cases)
+    r#"
+use builtin;
+use str;
+
+set edit:completion:arg-completer[@BIN@] = {|@words|
+    fn spaces {|n|
+        builtin:repeat $n ' ' | str:join ''
+    }
+    fn cand {|text desc|
+        edit:complex-candidate $text &display=$text' '(spaces (- 14 (wcswidth $text)))$desc
+    }
+    var command = '@BIN@'
+    for word $words[1..-1] {
+        if (str:has-prefix $word '-') {
+            break
+        }
+        set command = $command';'$word
+    }
+    var completions = [
+@CASES@    ]
+    $completions[$command]
+}
+"#.replace("@BIN@", root.name).replace("@CASES@", cases)
+}
+
+fn powershell_walk(c: axi.cli.Cmd, mut out: str) {
+    out.push("        '${c.bin.replace(" ", ";")}' {\n")
+    for one in candidates(c) {
+        let kind = if one.is_option { "ParameterName" } else { "ParameterValue" }
+        // PowerShell ignores case, so an upper-case short option gets a different list text.
+        let shown = if one.text.len() == 2 && one.text != std.text.lower(one.text) { "${one.text} " } else { one.text.clone() }
+        out.push("            [CompletionResult]::new('${one.text}', '$shown', [CompletionResultType]::$kind, '${one.tip}')\n")
+    }
+    out.push("            break\n        }\n")
+    for s in c.subs { powershell_walk(s, mut out) }
+}
+
+fn powershell(root: axi.cli.Cmd) -> str {
+    let cases = ""
+    powershell_walk(root, mut cases)
+    r#"
+using namespace System.Management.Automation
+using namespace System.Management.Automation.Language
+
+Register-ArgumentCompleter -Native -CommandName '@BIN@' -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+
+    $commandElements = $commandAst.CommandElements
+    $command = @(
+        '@BIN@'
+        for ($i = 1; $i -lt $commandElements.Count; $i++) {
+            $element = $commandElements[$i]
+            if ($element -isnot [StringConstantExpressionAst] -or
+                $element.StringConstantType -ne [StringConstantType]::BareWord -or
+                $element.Value.StartsWith('-') -or
+                $element.Value -eq $wordToComplete) {
+                break
+        }
+        $element.Value
+    }) -join ';'
+
+    $completions = @(switch ($command) {
+@CASES@    })
+
+    $completions.Where{ $_.CompletionText -like "$wordToComplete*" } |
+        Sort-Object -Property ListItemText
+}
+"#.replace("@BIN@", root.name).replace("@CASES@", cases)
+}
+
+fn described(text: str) -> str { if text.len() > 0 { " -d '$text'" } else { "" } }
+
+/// Fish completes two command levels, as the original generator does.
+fn fish_walk(root: axi.cli.Cmd, c: axi.cli.Cmd, parents: Vec<str>, mut out: str) {
+    if parents.len() > 2 { return }
+    let id = root.name.replace("-", "_")
+    let condition = if parents.len() == 0 { "__fish_${id}_needs_command" } else { "__fish_${id}_using_subcommand ${parents[0]}" }
+    if parents.len() == 2 { condition.push("; and __fish_seen_subcommand_from ${parents[1]}") }
+    if parents.len() == 1 && c.subs.len() > 0 {
+        condition.push("; and not __fish_seen_subcommand_from")
+        for s in c.subs { condition.push(" ${s.name}") }
+    }
+    let start = "complete -c ${root.name} -n \"$condition\""
+    for a in named(c) {
+        out.push(start)
+        if a.short.len() > 0 { out.push(" -s ${a.short}") }
+        out.push(" -l ${a.long}${described(a.help)}")
+        if a.choices.len() > 0 {
+            let words: Vec<str> = []
+            for choice in a.choices { words.push("$choice\\t''") }
+            out.push(" -r -f -a \"${std.text.join(words, "\n")}\"")
+        } else if a.check == .Path {
+            out.push(" -r -F")
+        } else if a.takes_value() {
+            out.push(" -r")
+        }
+        out.push("\n")
+    }
+    for s in c.subs { out.push("$start -f -a \"${s.name}\"${described(s.about)}\n") }
+    for s in c.subs {
+        let path = parents.clone()
+        path.push(s.name.clone())
+        fish_walk(root, s, path, mut out)
+    }
+}
+
+fn fish(root: axi.cli.Cmd) -> str {
+    let specs = ""
+    for a in root.args {
+        specs.push(" ")
+        if a.short.len() > 0 { specs.push("${a.short}/") }
+        specs.push(a.long)
+        if a.takes_value() { specs.push("=") }
+    }
+    let rules = ""
+    fish_walk(root, root, [], mut rules)
+    r#"# Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
+function __fish_@ID@_global_optspecs
+    string join \n@SPECS@
+end
+
+function __fish_@ID@_needs_command
+    # Figure out if the current invocation already has a command.
+    set -l cmd (commandline -opc)
+    set -e cmd[1]
+    argparse -s (__fish_@ID@_global_optspecs) -- $cmd 2>/dev/null
+    or return
+    if set -q argv[1]
+        # Also print the command, so this can be used to figure out what it is.
+        echo $argv[1]
+        return 1
+    end
+    return 0
+end
+
+function __fish_@ID@_using_subcommand
+    set -l cmd (__fish_@ID@_needs_command)
+    test -z "$cmd"
+    and return 1
+    contains -- $cmd[1] $argv
+end
+
+@RULES@"#.replace("@ID@", root.name.replace("-", "_")).replace("@SPECS@", specs).replace("@RULES@", rules)
+}
+
+fn zsh_value(a: axi.cli.Arg) -> str {
+    if a.choices.len() > 0 { return "(${std.text.join(a.choices, " ")})" }
+    if a.check == .Path { "_files" } else { "_default" }
+}
+
+fn zsh_conflicts(c: axi.cli.Cmd, a: axi.cli.Arg) -> str {
+    if a.conflicts.len() == 0 { return "" }
+    let names: Vec<str> = []
+    for id in a.conflicts {
+        if c.find(id) is .Some(other) {
+            if other.short.len() > 0 { names.push("-${other.short}") }
+            names.push("--${other.long}")
+        }
+    }
+    "(${std.text.join(names, " ")})"
+}
+
+fn zsh_arguments(c: axi.cli.Cmd) -> str {
+    let lines: Vec<str> = [r#"_arguments "${_arguments_options[@]}" : \"#]
+    for a in named(c) {
+        let before = "${zsh_conflicts(c, a)}${if a.many { "*" } else { "" }}"
+        let value = if a.takes_value() { ":${a.metavar}:${zsh_value(a)}" } else { "" }
+        let plus = if a.takes_value() { "+" } else { "" }
+        let equals = if a.takes_value() { "=" } else { "" }
+        if a.short.len() > 0 { lines.push("'$before-${a.short}$plus[${a.help}]$value' \\") }
+        lines.push("'$before--${a.long}$equals[${a.help}]$value' \\")
+    }
+    for a in c.args {
+        if !a.is_positional() { continue }
+        let count = if a.many { "*:" } else if a.required { "" } else { ":" }
+        let about = if a.help.len() > 0 { " -- ${a.help}" } else { "" }
+        lines.push("'$count:${a.id}$about:${zsh_value(a)}' \\")
+    }
+    if c.subs.len() > 0 {
+        lines.push("\":: :_${c.bin.replace(" ", SEP)}_commands\" \\")
+        lines.push("\"*::: :->${c.name}\" \\")
+    }
+    lines.push("&& ret=0")
+    std.text.join(lines, "\n")
+}
+
+fn zsh_states(c: axi.cli.Cmd) -> str {
+    if c.subs.len() == 0 { return "" }
+    let cases: Vec<str> = []
+    for s in c.subs {
+        let inner = zsh_states(s)
+        if inner.len() > 0 { inner.push("\n") }
+        cases.push("(${s.name})\n${zsh_arguments(s)}\n$inner;;")
+    }
+    r#"
+    case $state in
+    (@NAME@)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:@CONTEXT@-command-$line[1]:"
+        case $line[1] in
+            @CASES@
+        esac
+    ;;
+esac"#.replace("@NAME@", c.name).replace("@CONTEXT@", c.bin.replace(" ", "-")).replace("@CASES@", std.text.join(cases, "\n"))
+}
+
+fn zsh_lists(c: axi.cli.Cmd, mut out: Vec<Section>) {
+    let list = ""
+    for s in c.subs { list.push("\n'${s.name}:${s.about}' \\") }
+    if c.subs.len() > 0 { list.push("\n    ") }
+    let text = r#"(( $+functions[_@ID@_commands] )) ||
+_@ID@_commands() {
+    local commands; commands=(@LIST@)
+    _describe -t commands '@BIN@ commands' commands "$@"
+}"#.replace("@ID@", c.bin.replace(" ", SEP)).replace("@BIN@", c.bin).replace("@LIST@", list)
+    out.push(Section { key: c.bin.clone(), text: move text })
+    for s in c.subs { zsh_lists(s, mut out) }
+}
+
+fn zsh(root: axi.cli.Cmd) -> str {
+    let lists: Vec<Section> = []
+    zsh_lists(root, mut lists)
+    r##"#compdef @BIN@
+
+autoload -U is-at-least
+
+_@BIN@() {
+    typeset -A opt_args
+    typeset -a _arguments_options
+    local ret=1
+
+    if is-at-least 5.2; then
+        _arguments_options=(-s -S -C)
+    else
+        _arguments_options=(-s -C)
+    fi
+
+    local context curcontext="$curcontext" state line
+    @ARGUMENTS@@STATES@
+}
+
+@LISTS@
+
+if [ "$funcstack[1]" = "_@BIN@" ]; then
+    _@BIN@ "$@"
+else
+    compdef _@BIN@ @BIN@
+fi
+"##.replace("@BIN@", root.name).replace("@ARGUMENTS@", zsh_arguments(root)).replace("@STATES@", zsh_states(root)).replace("@LISTS@", joined(mut lists))
+}

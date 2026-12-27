@@ -1,0 +1,232 @@
+namespace axi.toon
+
+// The indentation follows the toon-format 0.5.0 encoder that the Rust binary uses, including its
+// deeper nesting inside list items.
+
+pub fn encode(n: axi.json.Node) -> str {
+    let out = ""
+    match n {
+        .List(items) => write_list(mut out, .None, items, 0)
+        .Object(fields) => write_object(mut out, fields, 0)
+        _ => write_primitive(mut out, n)
+    }
+    out
+}
+
+fn indent(mut out: str, depth: u64) {
+    for _ in 0..depth { out.push("  ") }
+}
+
+fn write_object(mut out: str, fields: Vec<axi.json.Field>, depth: u64) {
+    for i in 0..fields.len() {
+        if i > 0 { out.push("\n") }
+        match fields[i].value {
+            .List(items) => write_list(mut out, .Some(fields[i].key.clone()), items, depth)
+            _ => {
+                indent(mut out, depth)
+                write_key(mut out, fields[i].key)
+                write_member(mut out, fields[i].value, depth + 1)
+            }
+        }
+    }
+}
+
+/// Writes `:` and the value of a member that is not a list; a nested object starts at `depth`.
+fn write_member(mut out: str, value: axi.json.Node, depth: u64) {
+    out.push(":")
+    match value {
+        .Object(fields) => {
+            if fields.len() > 0 {
+                out.push("\n")
+                write_object(mut out, fields, depth)
+            }
+        }
+        _ => {
+            out.push(" ")
+            write_primitive(mut out, value)
+        }
+    }
+}
+
+fn write_list(mut out: str, key: Option<str>, items: Vec<axi.json.Node>, depth: u64) {
+    if key is .Some(name) {
+        indent(mut out, depth)
+        write_key(mut out, name)
+    }
+    if table_columns(items) is .Some(columns) {
+        write_table(mut out, items, columns, depth + 1)
+        return
+    }
+    out.push("[${items.len()}]:")
+    if items.len() == 0 { return }
+    if all_primitive(items) {
+        out.push(" ")
+        for i in 0..items.len() {
+            if i > 0 { out.push(",") }
+            write_primitive(mut out, items[i])
+        }
+        return
+    }
+    for i in 0..items.len() {
+        out.push("\n")
+        indent(mut out, depth + 1)
+        out.push("-")
+        match items[i] {
+            .List(inner) => {
+                out.push(" ")
+                write_list(mut out, .None, inner, depth + 1)
+            }
+            .Object(fields) => write_list_object(mut out, fields, depth)
+            _ => {
+                out.push(" ")
+                write_primitive(mut out, items[i])
+            }
+        }
+    }
+}
+
+fn write_list_object(mut out: str, fields: Vec<axi.json.Field>, depth: u64) {
+    for i in 0..fields.len() {
+        if i == 0 {
+            out.push(" ")
+        } else {
+            out.push("\n")
+            indent(mut out, depth + 2)
+        }
+        write_key(mut out, fields[i].key)
+        match fields[i].value {
+            .List(items) => write_list(mut out, .None, items, depth + 2)
+            _ => write_member(mut out, fields[i].value, depth + 3)
+        }
+    }
+}
+
+fn write_table(mut out: str, items: Vec<axi.json.Node>, columns: Vec<str>, depth: u64) {
+    out.push("[${items.len()}]{")
+    for i in 0..columns.len() {
+        if i > 0 { out.push(",") }
+        write_key(mut out, columns[i])
+    }
+    out.push("}:")
+    for row in items {
+        out.push("\n")
+        indent(mut out, depth)
+        for i in 0..columns.len() {
+            if i > 0 { out.push(",") }
+            if row.get(columns[i]) is .Some(cell) { write_primitive(mut out, cell) }
+        }
+    }
+}
+
+fn is_primitive(n: axi.json.Node) -> bool { !(n is .List(_) | .Object(_)) }
+
+fn all_primitive(items: Vec<axi.json.Node>) -> bool {
+    for item in items {
+        if !is_primitive(item) { return false }
+    }
+    true
+}
+
+/// The shared columns of a list whose items are objects with the same keys and only primitives.
+fn table_columns(items: Vec<axi.json.Node>) -> Option<Vec<str>> {
+    if items.len() == 0 { return .None }
+    let columns: Vec<str> = []
+    match items[0] {
+        .Object(fields) => {
+            for f in fields { columns.push(f.key.clone()) }
+        }
+        _ => return .None
+    }
+    for item in items {
+        match item {
+            .Object(fields) => {
+                if fields.len() != columns.len() { return .None }
+                for f in fields {
+                    if !is_primitive(f.value) || !columns.contains(f.key) { return .None }
+                }
+            }
+            _ => return .None
+        }
+    }
+    .Some(columns)
+}
+
+fn write_primitive(mut out: str, n: axi.json.Node) {
+    match n {
+        .Null => out.push("null")
+        .Bool(value) => out.push(if value { "true" } else { "false" })
+        .Num(source) => out.push(axi.json.plain_number(source))
+        .Str(value) => {
+            if needs_quotes(value) { write_quoted(mut out, value) } else { out.push(value) }
+        }
+        _ => {}
+    }
+}
+
+fn write_key(mut out: str, key: str) {
+    if is_plain_key(key) { out.push(key) } else { write_quoted(mut out, key) }
+}
+
+fn write_quoted(mut out: str, s: str) {
+    out.push("\"")
+    let start: u64 = 0
+    for i in 0..s.len() {
+        let escaped = match s.byte(i) {
+            '\n' => "\\n"
+            '\r' => "\\r"
+            '\t' => "\\t"
+            '"' => "\\\""
+            '\\' => "\\\\"
+            _ => ""
+        }
+        if escaped.len() > 0 {
+            out.push(s[start..i])
+            out.push(escaped)
+            start = i + 1
+        }
+    }
+    out.push(s[start..])
+    out.push("\"")
+}
+
+fn is_plain_key(key: str) -> bool {
+    let first = true
+    for c in key.chars() {
+        let ok = c == '_' || (if first { std.text.is_alphabetic(c) } else { c == '.' || std.text.is_alphanumeric(c) })
+        if !ok { return false }
+        first = false
+    }
+    !first
+}
+
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn is_number_like(s: str) -> bool {
+    // A leading minus sign already forces quotes.
+    if !is_digit(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !is_digit(c) && c != '.' && c != 'e' && c != 'E' && c != '+' && c != '-' { return false }
+    }
+    true
+}
+
+fn needs_quotes(s: str) -> bool {
+    if s.len() == 0 || s == "null" || s == "true" || s == "false" { return true }
+    for i in 0..s.len() {
+        match s.byte(i) {
+            '[' | ']' | '{' | '}' | ':' | '-' | '\\' | '"' | ',' | '\n' | '\r' | '\t' => return true
+            _ => {}
+        }
+    }
+    if is_number_like(s) { return true }
+    if s.len() > 1 && s.byte(0) == '0' && is_digit(s.byte(1)) { return true }
+    let first = true
+    let last_is_space = false
+    for c in s.chars() {
+        last_is_space = std.text.is_whitespace(c)
+        if first && last_is_space { return true }
+        first = false
+    }
+    last_is_space
+}

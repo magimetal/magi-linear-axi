@@ -1,0 +1,246 @@
+namespace axi.issue
+
+fn identifier(value: Option<str>) -> str needs { std.sys.Process } fails { axi.fault.Fault } {
+    if value is .Some(id) {
+        if id.trim().len() > 0 { return std.text.upper(id) }
+    }
+    if branch_identifier(git(["branch", "--show-current"]) ?? "") is .Some(id) { return id }
+    fail axi.fault.usage("issue identifier required (for example ENG-123), or run on issue branch")
+}
+
+/// The first `KEY-123` shaped part of a branch name, in upper case.
+fn branch_identifier(branch: str) -> Option<str> {
+    let start: u64 = 0
+    for i in 0..branch.len() + 1 {
+        if i < branch.len() && (std.text.is_ascii_alnum(branch.byte(i)) || branch.byte(i) == '-') { continue }
+        let part = branch[start..i].clone()
+        start = i + 1
+        if (try std.text.rfind(part, "-")).ok() is .Some(dash) {
+            let number: Option<u64> = try std.num.parse_u64(part[dash + 1..])
+            if number.is_some() { return .Some(std.text.upper(part)) }
+        }
+    }
+    .None
+}
+
+fn git(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let done = std.sys.Process.run_status(std.sys.Command { args: args.clone(), ..std.sys.command("git") })?
+    done.stdout.clone()
+}
+
+fn id_only(id: str) -> Vec<axi.json.Field> { [axi.json.member("id", axi.json.text(id))] }
+
+fn input_only(move fields: Vec<axi.json.Field>) -> Vec<axi.json.Field> { [axi.json.member("input", .Object(fields))] }
+
+fn needed(value: Option<str>, message: str) -> str fails { axi.fault.Fault } {
+    let .Some(text) = value else { fail axi.fault.usage(message) }
+    text.clone()
+}
+
+/// Prints one issue read, or fails when Linear knows no such issue.
+fn show_issue(p: axi.cli.Parsed, query: str, variables: Vec<axi.json.Field>, id: str) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let value = axi.commands.connect(p)?.request(query, variables, .Read)?
+    if value.member_or_null("issue").is_null() { fail axi.fault.api("issue $id not found") }
+    axi.commands.show(p, value)?
+}
+
+fn one(p: axi.cli.Parsed, id: str, fields: str) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let query = r"query Issue($id:String!) { issue(id:$id) { identifier title url FIELDS } }".replace("FIELDS", fields)
+    show_issue(p, query, id_only(id), id)?
+}
+
+pub fn run(p: axi.cli.Parsed) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
+    let op = p.path.get_cloned(1) ?? "query"
+    let sub = p.path.get_cloned(2) ?? ""
+    if op == "query" || op == "list" { return query(p, false)? }
+    if op == "mine" { return query(p, true)? }
+    if op == "comment" { return comment(p, sub)? }
+    if op == "relation" { return relation(p, sub)? }
+    if op == "create" { return create(p)? }
+    if op == "attach" { return attach(p)? }
+    if op == "link" {
+        let url = p.text("url") ?? ""
+        return axi.commands.send(p, r"mutation AttachmentCreate($input:AttachmentCreateInput!){ attachmentCreate(input:$input){success attachment{id url title}} }", input_only([
+            axi.json.member("issueId", axi.json.optional(p.text("issue")))
+            axi.json.member("url", axi.json.text(url))
+            axi.json.member("title", axi.json.text(p.text("title") ?? url))
+        ]), .Write)?
+    }
+    let id = identifier(if op == "id" || op == "identifier" { p.text("identifier") } else { p.text("issue") })?
+    if op == "id" { return show_issue(p, r"query IssueId($identifier:String!){issue(id:$identifier){id identifier}}", [axi.json.member("identifier", axi.json.text(id))], id)? }
+    if op == "identifier" { return axi.output.line(id)? }
+    if op == "title" { return one(p, id, "title")? }
+    if op == "url" { return one(p, id, "url")? }
+    if op == "describe" { return one(p, id, "description")? }
+    if op == "view" { return view_issue(p, id)? }
+    if op == "commits" { return commits(p)? }
+    if op == "pull-request" { return pull_request(p, id)? }
+    if op == "delete" { return delete(p, id)? }
+    if op == "update" { return update(p, id)? }
+    if op == "agent-session" { return axi.commands.send(p, r"query AgentSessions($id:String!){issue(id:$id){identifier agentSessions{nodes{id status createdAt}}}}", id_only(id), .Read)? }
+    let started = axi.json.object("stateId", axi.json.text("started"))
+    axi.commands.send(p, r"mutation StartIssue($id:String!,$input:IssueUpdateInput!){issueUpdate(id:$id,input:$input){success issue{identifier title url state{name type}}}}", [axi.json.member("id", axi.json.text(id)), axi.json.member("input", move started)], .Write)?
+}
+
+fn view_issue(p: axi.cli.Parsed, id: str) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
+    if p.flag("web") || p.flag("app") {
+        let workspace = axi.commands.workspace(p)?
+        let url = if p.flag("web") { "https://linear.app/$workspace/issue/$id" } else { "linear://issue/$id" }
+        if !axi.commands.open_url(url)? { fail axi.fault.usage("browser open failed") }
+        return
+    }
+    if p.text("fields").is_some() { return one(p, id, "state { name type }")? }
+    one(p, id, "description state { name type } assignee { name } comments { nodes { id body } }")?
+}
+
+fn pull_request(p: axi.cli.Parsed, id: str) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
+    let cmd = std.sys.Command { args: ["pr", "list", "--head", "HEAD", "--json", "url"], stdout: .Inherit, stderr: .Inherit, ..std.sys.command("gh") }
+    let done = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => fail axi.fault.usage("gh unavailable: $kind")
+    }
+    if !(done.status is .Code(0)) { fail axi.fault.network("gh pr list failed") }
+    one(p, id, "url")?
+}
+
+fn commits(p: axi.cli.Parsed) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+    let log = git(["log", "-n", "50", "--pretty=format:%H%x09%s"]) catch {
+        std.sys.IoError { path, kind } => fail axi.fault.usage("$path: $kind")
+    }
+    let rows: Vec<axi.json.Node> = []
+    for line in log.lines() {
+        let tab = line.find("\t") ?? line.len()
+        let subject = if tab < line.len() { line[tab + 1..].clone() } else { "" }
+        let hash = line[0..tab].clone()
+        rows.push(.Object([axi.json.member("hash", axi.json.text(hash)), axi.json.member("subject", axi.json.text(subject))]))
+    }
+    axi.commands.show(p, axi.json.object("commits", .List(rows)))?
+}
+
+fn one_of(values: Vec<str>) -> axi.json.Node { axi.json.object("name", axi.json.object("in", axi.json.texts(values))) }
+
+fn equals(field: str, value: str) -> axi.json.Node { axi.json.object(field, axi.json.object("eq", axi.json.text(value))) }
+
+fn query(p: axi.cli.Parsed, mine: bool) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let filter: Vec<axi.json.Field> = []
+    if p.text("search") is .Some(s) { axi.json.put(mut filter, "title", axi.json.object("containsIgnoreCase", axi.json.text(s))) }
+    if p.text("team") is .Some(team) { axi.json.put(mut filter, "team", equals("key", std.text.upper(team))) }
+    if p.text("assignee") is .Some(user) { axi.json.put(mut filter, "assignee", equals("id", user)) }
+    let states = p.list("state")
+    if states.len() > 0 { axi.json.put(mut filter, "state", one_of(states)) }
+    if p.text("project") is .Some(project) { axi.json.put(mut filter, "project", equals("id", project)) }
+    if p.text("milestone") is .Some(milestone) { axi.json.put(mut filter, "projectMilestone", equals("id", milestone)) }
+    let labels = p.list("label")
+    if labels.len() > 0 { axi.json.put(mut filter, "labels", axi.json.object("some", one_of(labels))) }
+    if p.flag("unassigned") { axi.json.put(mut filter, "assignee", axi.json.object("id", .Null)) }
+    let client = axi.commands.connect(p)?
+    if mine {
+        let viewer = client.request("query Viewer { viewer { id } }", [], .Read)?
+        let .Some(id) = viewer.member_or_null("viewer").member_or_null("id").as_text() else { fail axi.fault.api("viewer has no id") }
+        axi.json.put(mut filter, "assignee", equals("id", id))
+    }
+    let compact = p.text("fields").is_some()
+    let document = if compact { r"query Issues($filter:IssueFilter,$first:Int,$after:String){issues(filter:$filter,first:$first,after:$after){nodes{identifier title} pageInfo{hasNextPage endCursor}}}" } else { r"query Issues($filter:IssueFilter,$first:Int,$after:String){issues(filter:$filter,first:$first,after:$after){nodes{id identifier title url priority state{name type} assignee{name}} pageInfo{hasNextPage endCursor}}}" }
+    let page: Vec<axi.json.Field> = [
+        axi.json.member("filter", .Object(filter))
+        axi.json.member("first", axi.json.number(p.number("limit")))
+        axi.json.member("after", .Null)
+    ]
+    axi.commands.show(p, client.request(document, page, .Read)?)?
+}
+
+fn delete(p: axi.cli.Parsed, id: str) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let value = axi.commands.connect(p)?.request(r"mutation IssueDelete($id:String!){issueDelete(id:$id){success}}", id_only(id), .Write)?
+    let success = value.member_or_null("issueDelete").member_or_null("success").as_bool() ?? false
+    if !success { fail axi.fault.api("issue delete was not successful") }
+    axi.commands.show(p, value)?
+}
+
+fn create(p: axi.cli.Parsed) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let title = needed(p.text("title"), "--title required")?
+    let team = needed(p.text("team"), "--team required")?
+    axi.commands.send(p, r"mutation IssueCreate($input:IssueCreateInput!){ issueCreate(input:$input){success issue{id identifier title url}} }", input_only([
+        axi.json.member("title", axi.json.text(title))
+        axi.json.member("description", axi.json.optional(p.text("description")))
+        axi.json.member("teamId", axi.json.text(team))
+        axi.json.member("priority", if p.text("priority").is_some() { axi.json.signed(p.integer("priority")) } else { .Null })
+    ]), .Write)?
+}
+
+fn update(p: axi.cli.Parsed, id: str) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let input: Vec<axi.json.Field> = []
+    if p.text("title") is .Some(title) { axi.json.put(mut input, "title", axi.json.text(title)) }
+    if p.text("description") is .Some(body) { axi.json.put(mut input, "description", axi.json.text(body)) }
+    if p.text("priority").is_some() { axi.json.put(mut input, "priority", axi.json.signed(p.integer("priority"))) }
+    if p.flag("unassign") { axi.json.put(mut input, "assigneeId", .Null) }
+    if input.len() == 0 { fail axi.fault.usage("update requires at least one field") }
+    axi.commands.send(p, r"mutation IssueUpdate($id:String!,$input:IssueUpdateInput!){ issueUpdate(id:$id,input:$input){success issue{identifier title url}} }", [axi.json.member("id", axi.json.text(id)), axi.json.member("input", .Object(input))], .Write)?
+}
+
+/// The variables of a bounded first page.
+fn first_page(p: axi.cli.Parsed, id: str) -> Vec<axi.json.Field> {
+    [
+        axi.json.member("id", axi.json.text(id))
+        axi.json.member("first", axi.json.number(p.number("limit")))
+        axi.json.member("after", .Null)
+    ]
+}
+
+fn comment(p: axi.cli.Parsed, op: str) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
+    if op == "list" {
+        let id = identifier(p.text("issue"))?
+        if p.text("fields").is_some() { return axi.commands.send(p, r"query Comments($id:String!,$first:Int,$after:String){issue(id:$id){comments(first:$first,after:$after){nodes{id body} pageInfo{hasNextPage endCursor}}}}", first_page(p, id), .Read)? }
+        return axi.commands.send(p, r"query Comments($id:String!){ issue(id:$id){ comments{nodes{id body createdAt user{name}}}}}", id_only(id), .Read)?
+    }
+    if op == "delete" {
+        let id = needed(p.text("issue"), "comment ID required")?
+        return axi.commands.send(p, r"mutation CommentDelete($id:String!){ commentDelete(id:$id){success} }", id_only(id), .Write)?
+    }
+    if op == "add" {
+        let id = identifier(p.text("issue"))?
+        let body = needed(p.text("body"), "--body required")?
+        return axi.commands.send(p, r"mutation CommentCreate($input:CommentCreateInput!){ commentCreate(input:$input){success comment{id body}} }", input_only([axi.json.member("issueId", axi.json.text(id)), axi.json.member("body", axi.json.text(body))]), .Write)?
+    }
+    let body = needed(p.text("body"), "--body required")?
+    axi.commands.send(p, r"mutation CommentUpdate($id:String!,$input:CommentUpdateInput!){ commentUpdate(id:$id,input:$input){success comment{id body}} }", [
+        axi.json.member("id", axi.json.optional(p.text("comment")))
+        axi.json.member("input", axi.json.object("body", axi.json.text(body)))
+    ], .Write)?
+}
+
+fn attach(p: axi.cli.Parsed) needs { axi.client.Calls } fails { axi.fault.Fault } {
+    let path = p.text("filepath") ?? ""
+    if !is_file(path) { fail axi.fault.usage("file not found: $path") }
+    let client = axi.commands.connect(p)?
+    let url = client.upload(path, p.flag("public"))?
+    let name = std.path.file_name(path) ?? ""
+    let value = client.request(r"mutation AttachmentCreate($input:AttachmentCreateInput!){attachmentCreate(input:$input){success attachment{id url title}}}", input_only([
+        axi.json.member("issueId", axi.json.optional(p.text("issue")))
+        axi.json.member("url", axi.json.text(url))
+        axi.json.member("title", axi.json.text(p.text("title") ?? name))
+    ]), .Write)?
+    axi.commands.show(p, value)?
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind is .File
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn relation(p: axi.cli.Parsed, op: str) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
+    if op == "list" {
+        let id = identifier(p.text("issue"))?
+        if p.text("fields").is_some() { return axi.commands.send(p, r"query Relations($id:String!,$first:Int,$after:String){issue(id:$id){identifier relations(first:$first,after:$after){nodes{type relatedIssue{identifier title}} pageInfo{hasNextPage endCursor}} inverseRelations(first:$first,after:$after){nodes{type issue{identifier title}} pageInfo{hasNextPage endCursor}}}}", first_page(p, id), .Read)? }
+        return axi.commands.send(p, r"query Relations($id:String!){issue(id:$id){identifier relations{nodes{id type relatedIssue{identifier title}}} inverseRelations{nodes{id type issue{identifier title}}}}}", id_only(id), .Read)?
+    }
+    if op == "delete" { return axi.commands.send(p, r"mutation RelationDelete($id:String!){issueRelationDelete(id:$id){success}}", id_only(p.text("related_issue") ?? ""), .Write)? }
+    let from = identifier(p.text("issue"))?
+    let to = identifier(p.text("related_issue"))?
+    axi.commands.send(p, r"mutation RelationCreate($input:IssueRelationCreateInput!){issueRelationCreate(input:$input){success issueRelation{id}}}", input_only([
+        axi.json.member("issueId", axi.json.text(from))
+        axi.json.member("relatedIssueId", axi.json.text(to))
+        axi.json.member("type", axi.json.optional(p.text("relation_type")))
+    ]), .Write)?
+}

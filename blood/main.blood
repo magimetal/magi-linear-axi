@@ -1,0 +1,39 @@
+namespace axi
+
+fn dispatch(p: axi.cli.Parsed, root: axi.cli.Cmd) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
+    let family = p.path.get_cloned(0) ?? ""
+    if family == "" { return axi.general.home(p)? }
+    if family == "api" { return axi.general.api(p)? }
+    if family == "schema" { return axi.general.schema(p)? }
+    if family == "auth" { return axi.general.whoami(p)? }
+    if family == "completions" { return axi.output.text(axi.completion.script(root, p.text("shell") ?? ""))? }
+    if family == "setup" { return axi.setup.run(p)? }
+    if family == "issue" { return axi.issue.run(p)? }
+    axi.resource.run(p, family, p.path.get_cloned(1) ?? "")?
+}
+
+/// Runs one command line and returns the exit code: 0 success, 1 operational failure, 2 usage failure.
+fn start(args: Vec<str>) -> u8 needs { axi.client.Calls, std.sys.Process } {
+    let root = axi.cli.schema()
+    let p = axi.cli.parse(root, args) catch {
+        axi.cli.Stop.Show(text) => {
+            axi.output.text(text) catch { axi.fault.Fault { .. } => return 1 }
+            return 0
+        }
+        axi.cli.Stop.Invalid(text) => {
+            axi.output.report(axi.fault.usage(text), false)
+            return 2
+        }
+    }
+    dispatch(p, root) catch {
+        f => {
+            axi.output.report(f, axi.commands.style(p).json)
+            return f.exit_code()
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, http.tls.Live } { start(std.os.args()) }
+}

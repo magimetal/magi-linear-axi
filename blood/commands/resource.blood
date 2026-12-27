@@ -1,0 +1,141 @@
+namespace axi.resource
+
+/// The GraphQL document of every resource command, by family and operation.
+const DOCUMENTS: [(str, str); 40] = [
+    ("team list", r"query GetTeams($first:Int,$after:String){teams(first:$first,after:$after){nodes{id name key description icon color cyclesEnabled createdAt updatedAt archivedAt} pageInfo{hasNextPage endCursor}}}")
+    ("team create", r"mutation CreateTeam($input:TeamCreateInput!){teamCreate(input:$input){success team{id name key}}}")
+    ("team delete", r"mutation DeleteTeam($id:String!){teamDelete(id:$id){success}}")
+    ("team members", r"query GetTeamMembers($id:String!,$first:Int,$after:String){team(id:$id){members(first:$first,after:$after){nodes{id name displayName email active} pageInfo{hasNextPage endCursor}}}}")
+    ("team states", r"query GetWorkflowStates($id:String!){team(id:$id){states{nodes{id name type position}}}}")
+    ("team autolinks", r"query GetTeamAutolinks($id:String!){team(id:$id){id key name}}")
+    ("user list", r"query GetOrganizationMembers($first:Int,$after:String){organization{members(first:$first,after:$after){nodes{id name displayName email active} pageInfo{hasNextPage endCursor}}}}")
+    ("project list", r"query GetProjects($filter:ProjectFilter,$first:Int,$after:String){projects(filter:$filter,first:$first,after:$after){nodes{id name description slugId url status{name type color} lead{name displayName} priority health startDate targetDate} pageInfo{hasNextPage endCursor}}}")
+    ("project view", r"query GetProjectDetails($id:String!){project(id:$id){id name description slugId url status{name type color} lead{name displayName} priority health startDate targetDate createdAt updatedAt}}")
+    ("project create", r"mutation CreateProject($input:ProjectCreateInput!){projectCreate(input:$input){success project{id slugId name url}}}")
+    ("project update", r"mutation UpdateProject($id:String!,$input:ProjectUpdateInput!){projectUpdate(id:$id,input:$input){success project{id slugId name url}}}")
+    ("project delete", r"mutation DeleteProject($id:String!){projectDelete(id:$id){success entity{id name}}}")
+    ("project-update list", r"query ListProjectUpdates($id:String!,$first:Int){project(id:$id){name projectUpdates(first:$first){nodes{id body health url createdAt user{name displayName}}}}}")
+    ("project-update create", r"mutation CreateProjectUpdate($input:ProjectUpdateCreateInput!){projectUpdateCreate(input:$input){success projectUpdate{id body health url}}}")
+    ("cycle list", r"query GetTeamCycles($id:String!){team(id:$id){cycles{nodes{id number name startsAt endsAt completedAt isActive isFuture isPast}}}}")
+    ("cycle view", r"query GetCycleDetails($id:String!){cycle(id:$id){id number name description startsAt endsAt completedAt isActive isFuture isPast team{id key name}}}")
+    ("milestone list", r"query GetProjectMilestones($projectId:String!){project(id:$projectId){projectMilestones{nodes{id name description targetDate sortOrder project{id name}}}}}")
+    ("milestone view", r"query GetMilestoneDetails($id:String!){projectMilestone(id:$id){id name description targetDate sortOrder project{id name slugId url}}}")
+    ("milestone create", r"mutation CreateProjectMilestone($input:ProjectMilestoneCreateInput!){projectMilestoneCreate(input:$input){success projectMilestone{id name targetDate}}}")
+    ("milestone update", r"mutation UpdateProjectMilestone($id:String!,$input:ProjectMilestoneUpdateInput!){projectMilestoneUpdate(id:$id,input:$input){success projectMilestone{id name targetDate}}}")
+    ("milestone delete", r"mutation DeleteProjectMilestone($id:String!){projectMilestoneDelete(id:$id){success}}")
+    ("initiative list", r"query GetInitiatives($filter:InitiativeFilter,$includeArchived:Boolean){initiatives(filter:$filter,includeArchived:$includeArchived){nodes{id slugId name description status targetDate health color icon url archivedAt owner{id displayName}} pageInfo{hasNextPage endCursor}}}")
+    ("initiative view", r"query GetInitiativeDetails($id:String!){initiative(id:$id){id slugId name description status targetDate health color icon url archivedAt owner{id name displayName} projects{nodes{id name}}}}")
+    ("initiative create", r"mutation CreateInitiative($input:InitiativeCreateInput!){initiativeCreate(input:$input){success initiative{id slugId name url}}}")
+    ("initiative update", r"mutation UpdateInitiative($id:String!,$input:InitiativeUpdateInput!){initiativeUpdate(id:$id,input:$input){success initiative{id slugId name url}}}")
+    ("initiative archive", r"mutation ArchiveInitiative($id:String!){initiativeArchive(id:$id){success}}")
+    ("initiative unarchive", r"mutation UnarchiveInitiative($id:String!){initiativeUnarchive(id:$id){success entity{id name url}}}")
+    ("initiative delete", r"mutation DeleteInitiative($id:String!){initiativeDelete(id:$id){success}}")
+    ("initiative add-project", r"mutation AddProjectToInitiative($input:InitiativeToProjectCreateInput!){initiativeToProjectCreate(input:$input){success initiativeToProject{id}}}")
+    ("initiative remove-project", r"mutation RemoveProjectFromInitiative($id:String!){initiativeToProjectDelete(id:$id){success}}")
+    ("initiative-update list", r"query ListInitiativeUpdates($id:String!,$first:Int){initiative(id:$id){name initiativeUpdates(first:$first){nodes{id body health url createdAt user{name}}}}}")
+    ("initiative-update create", r"mutation CreateInitiativeUpdate($input:InitiativeUpdateCreateInput!){initiativeUpdateCreate(input:$input){success initiativeUpdate{id body health url}}}")
+    ("label list", r"query GetIssueLabels($filter:IssueLabelFilter,$first:Int,$after:String){issueLabels(filter:$filter,first:$first,after:$after){nodes{id name description color team{key name}} pageInfo{hasNextPage endCursor}}}")
+    ("label create", r"mutation CreateIssueLabel($input:IssueLabelCreateInput!){issueLabelCreate(input:$input){success issueLabel{id name color description}}}")
+    ("label delete", r"mutation DeleteIssueLabel($id:String!){issueLabelDelete(id:$id){success}}")
+    ("document list", r"query ListDocuments($filter:DocumentFilter,$first:Int){documents(filter:$filter,first:$first){nodes{id title slugId url updatedAt project{name slugId} issue{identifier title}} pageInfo{hasNextPage endCursor}}}")
+    ("document view", r"query GetDocument($id:String!){document(id:$id){id title slugId content url createdAt updatedAt creator{name email} project{name slugId} issue{identifier title}}}")
+    ("document create", r"mutation CreateDocument($input:DocumentCreateInput!){documentCreate(input:$input){success document{id slugId title url}}}")
+    ("document update", r"mutation UpdateDocument($id:String!,$input:DocumentUpdateInput!){documentUpdate(id:$id,input:$input){success document{id slugId title url}}}")
+    ("document delete", r"mutation DeleteDocument($id:String!){documentDelete(id:$id){success}}")
+]
+
+const COMPACT_PROJECT: str = r"query GetProjectDetails($id:String!){project(id:$id){id name url status{name type}}}"
+
+/// Options copied to the GraphQL input, in output order.
+const INPUTS: [(str, str); 12] = [
+    ("name", "name")
+    ("title", "title")
+    ("body", "body")
+    ("content", "content")
+    ("description", "description")
+    ("team", "teamId")
+    ("project", "projectId")
+    ("issue", "issueId")
+    ("status", "status")
+    ("health", "health")
+    ("owner", "ownerId")
+    ("target_date", "targetDate")
+]
+
+fn is_read(op: str) -> bool { op == "list" || op == "view" || op == "members" || op == "states" || op == "autolinks" }
+
+pub fn run(p: axi.cli.Parsed, family: str, op: str) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
+    let client = axi.commands.connect(p)?
+    let id = p.text("args")
+    if family == "team" && op == "id" {
+        axi.output.line(id ?? "")?
+        return
+    }
+    if p.flag("web") || p.flag("app") {
+        axi.commands.open_url("https://linear.app/${axi.commands.workspace(p)?}/${id ?? ""}")?
+        return
+    }
+    let variables = variables_of(p, family, op)?
+    let query = document(family, op, p.text("fields").is_some())?
+    let access: axi.client.Access = if is_read(op) { .Read } else { .Write }
+    let value = if op == "list" && p.flag("all") { client.paginate(query, variables, access)? } else { client.request(query, variables, access)? }
+    axi.commands.show(p, value)?
+}
+
+fn document(family: str, op: str, compact: bool) -> str fails { axi.fault.Fault } {
+    let name = "$family $op"
+    if compact && name == "project view" { return COMPACT_PROJECT }
+    for row in DOCUMENTS {
+        if row.0 == name { return row.1.clone() }
+    }
+    fail axi.fault.usage("unsupported resource operation")
+}
+
+fn equals(value: str) -> axi.json.Node { axi.json.object("id", axi.json.object("eq", axi.json.text(value))) }
+
+fn variables_of(p: axi.cli.Parsed, family: str, op: str) -> Vec<axi.json.Field> needs { std.sys.Fs, std.sys.Stdio } fails { axi.fault.Fault } {
+    let input: Vec<axi.json.Field> = []
+    for row in INPUTS {
+        if p.text(row.0) is .Some(value) { axi.json.put(mut input, row.1, axi.json.text(value)) }
+    }
+    if p.text("file") is .Some(path) {
+        let content = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind, .. } => fail axi.fault.usage("$path: $kind")
+            std.Malformed { .. } => fail axi.fault.usage("stream did not contain valid UTF-8")
+        }
+        axi.json.put(mut input, "content", axi.json.text(content))
+    }
+    if p.flag("stdin") { axi.json.put(mut input, "content", axi.json.text(axi.commands.read_stdin()?)) }
+    let filter: Vec<axi.json.Field> = []
+    if p.text("team") is .Some(team) { axi.json.put(mut filter, "team", equals(team)) }
+    if p.text("project") is .Some(project) { axi.json.put(mut filter, "project", equals(project)) }
+    let id = axi.json.optional(p.text("args"))
+    let milestones = family == "milestone" && op == "list"
+    let project_id = id.clone()
+    adapt_input(mut input, family, op, id)
+    if milestones {
+        if axi.json.take(mut input, "projectId") is .Some(value) { project_id = value.clone() }
+    }
+    let root: Vec<axi.json.Field> = [
+        axi.json.member("id", move id)
+        axi.json.member("input", .Object(input))
+        axi.json.member("first", axi.json.number(p.number("limit")))
+        axi.json.member("after", .Null)
+        axi.json.member("filter", .Object(filter))
+        axi.json.member("includeArchived", .Bool(p.flag("archived")))
+    ]
+    if milestones { axi.json.put(mut root, "projectId", move project_id) }
+    root
+}
+
+/// Renames the inputs whose GraphQL field differs between families.
+fn adapt_input(mut input: Vec<axi.json.Field>, family: str, op: str, id: axi.json.Node) {
+    if family == "project" {
+        if axi.json.take(mut input, "teamId") is .Some(team) { axi.json.put(mut input, "teamIds", .List([team.clone()])) }
+        if axi.json.take(mut input, "status") is .Some(status) { axi.json.put(mut input, "statusId", status.clone()) }
+    }
+    if family == "initiative" && op == "add-project" { axi.json.put(mut input, "initiativeId", id.clone()) }
+    if family == "initiative-update" && op == "create" {
+        if axi.json.take(mut input, "issueId") is .Some(initiative) { axi.json.put(mut input, "initiativeId", initiative.clone()) }
+    }
+}

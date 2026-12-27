@@ -1,0 +1,74 @@
+namespace axi.config
+
+const DEFAULT_ENDPOINT: str = "https://api.linear.app/graphql"
+
+pub fn io_text(e: std.sys.IoError) -> str { "${e.path}: ${e.kind}" }
+
+fn non_empty(value: Option<str>) -> Option<str> {
+    match value {
+        .Some(text) if text.trim().len() > 0 => .Some(text.clone())
+        _ => .None
+    }
+}
+
+/// The Linear API key. It is read only from the environment and never stored or printed.
+pub fn api_key() -> str needs { std.sys.Env } fails { axi.fault.Fault } {
+    let .Some(key) = non_empty(std.sys.Env.var("LINEAR_API_KEY")) else {
+        fail axi.fault.auth("LINEAR_API_KEY must be set and non-empty")
+    }
+    key
+}
+
+/// The non-empty `endpoint` of a config file; a missing file has none, a malformed file fails.
+pub fn read_endpoint(path: str) -> Option<str> needs { std.sys.Fs } fails { axi.fault.Fault } {
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .None }
+            fail axi.fault.config("cannot read config $path: $kind")
+        }
+        std.Malformed { .. } => fail axi.fault.config("cannot read config $path: stream did not contain valid UTF-8")
+    }
+    let doc = toml.parse(raw) catch {
+        toml.Error { line, col, msg, .. } => fail axi.fault.config("cannot parse config $path: line $line, column $col: $msg")
+    }
+    let .Some(found) = doc.get("endpoint") else { return .None }
+    match found {
+        .Str(v) => non_empty(.Some(v.clone()))
+        _ => fail axi.fault.config("cannot parse config $path: endpoint must be a string")
+    }
+}
+
+fn global_file() -> Option<str> needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        let .Some(base) = std.sys.Env.var("APPDATA") else { return .None }
+        return .Some(std.path.join(base, "linear/linear.toml"))
+    }
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(base) { return .Some(std.path.join(base, "linear/linear.toml")) }
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    .Some(std.path.join(home, ".config/linear/linear.toml"))
+}
+
+/// The endpoint from, in order: `chosen` (option or environment), the project file, the global file,
+/// Linear's own address. Both files are always read, so a malformed one is always reported.
+pub fn endpoint(chosen: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+    let global: Option<str> = .None
+    if global_file() is .Some(path) { global = read_endpoint(path)? }
+    let project = read_endpoint(".linear.toml")?
+    if non_empty(chosen) is .Some(value) { return value.clone() }
+    if non_empty(std.sys.Env.var("LINEAR_API_URL")) is .Some(value) { return value.clone() }
+    if project is .Some(value) { return value.clone() }
+    if global is .Some(value) { return value.clone() }
+    DEFAULT_ENDPOINT
+}
+
+/// Creates the parent directories and replaces `path` atomically.
+pub fn write_file(path: str, content: str) needs { std.sys.Fs } fails { axi.fault.Fault } {
+    try {
+        if std.path.parent_view(path) is .Some(dir) {
+            if dir.len() > 0 { std.sys.Fs.make_dir_all(dir)? }
+        }
+        std.sys.Fs.write_atomic(path, content)?
+    } catch {
+        std.sys.IoError { path: at, kind } => fail axi.fault.config("$at: $kind")
+    }
+}

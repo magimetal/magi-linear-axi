@@ -1,0 +1,306 @@
+namespace axi.client
+
+const MAX_ATTEMPTS: u64 = 3
+const PREVIEW_BYTES: u64 = 512
+const MAX_RESPONSE_BYTES: u64 = 10_485_760
+const MAX_UPLOAD_BYTES: u64 = 104_857_600
+
+/// Everything a Linear request can touch.
+pub bundle Calls = { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+
+/// Only `Read` requests are ever retried; `Write` covers mutations and raw API documents.
+@derive(Copy, Eq)
+pub enum Access {
+    Read
+    Write
+}
+
+pub struct Client {
+    priv endpoint: str
+    priv token: str
+}
+
+struct Failure {
+    status: Option<u16>
+    detail: str
+    transient: bool
+}
+
+struct Reply {
+    status: u16
+    body: std.bytes.Bytes
+    truncated: bool
+    broken: str
+}
+
+fn is_loopback(url: str) -> bool {
+    let start = (url.find("://") ?? 0) + 3
+    if start > url.len() { return false }
+    let host = url[start..].clone()
+    for stop in ["/", "?", "#"] {
+        if (try host.find(stop)).ok() is .Some(at) { host = host[0..at].clone() }
+    }
+    if host.contains("@") { return false }
+    if host == "[::1]" || host.starts_with("[::1]:") { return true }
+    if (try host.find(":")).ok() is .Some(at) { host = host[0..at].clone() }
+    std.text.lower(host) == "localhost" || host == "127.0.0.1"
+}
+
+pub fn Client.new(endpoint: str, token: str) -> Client fails { axi.fault.Fault } {
+    let at = endpoint.find("://") catch { _ => fail axi.fault.config("invalid GraphQL endpoint") }
+    if at == 0 || at + 3 >= endpoint.len() { fail axi.fault.config("invalid GraphQL endpoint") }
+    if std.text.lower(endpoint[0..at]) != "https" && !is_loopback(endpoint) { fail axi.fault.config("GraphQL endpoint must use HTTPS") }
+    Client { endpoint: endpoint.clone(), token: token.clone() }
+}
+
+fn is_success(status: u16) -> bool { status >= 200 && status < 300 }
+
+/// Sends one request and reads a bounded part of the reply. Redirects are not followed.
+fn exchange(req: http.ClientRequest, preview_limit: u64) -> Reply needs { Calls } fails { http.ClientError } {
+    let config = http.StreamConfig { allow_http: is_loopback(req.url), allow_private_ips: true }
+    let stream = http.HttpStream.open(req, config)?
+    defer http.HttpStream.close(move stream)
+    let status = stream.status()
+    let limit = if is_success(status) { MAX_RESPONSE_BYTES } else { preview_limit }
+    let body = std.bytes.Bytes.new()
+    let broken = ""
+    try {
+        while stream.next_chunk()? is .Some(chunk) {
+            body.push_bytes(chunk)
+            if body.len() > limit { break }
+        }
+    } catch {
+        e => { broken = "response body read failed: ${reason(e)}" }
+    }
+    let truncated = body.len() > limit
+    body.truncate(limit)
+    Reply { status, body: move body, truncated, broken: move broken }
+}
+
+/// Describes a failed exchange without its URL, because an upload URL is itself a credential.
+fn reason(e: http.ClientError) -> str {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Connect { detail } => detail.clone()
+            .Dns { host, detail } => "cannot resolve $host: $detail"
+            .Tls { detail, .. } => "TLS: $detail"
+            .Timeout { phase } => "timeout: $phase"
+            .Transport { detail } => detail.clone()
+            .BodyRead { detail } => detail.clone()
+            .InvalidUrl { .. } => "invalid URL"
+            .InvalidHeader { .. } => "invalid header"
+            _ => "request refused"
+        }
+        .Response { .. } => "invalid HTTP response"
+    }
+}
+
+fn is_transient(e: http.ClientError) -> bool {
+    match e {
+        .Request { kind, .. } => kind is .Connect(_) | .Dns { .. } | .Timeout(_) | .Transport(_) | .BodyRead(_)
+        _ => false
+    }
+}
+
+fn Client.send(c: Client, body: str) -> axi.json.Node needs { Calls } fails { Failure } {
+    let limits = http.ClientTimeout { connect_ms: 10_000, headers_ms: 120_000, total_ms: 0, idle_ms: 60_000 }
+    let req = try {
+        http.ClientRequest.post(c.endpoint).with_header("Authorization", c.token)?.with_json_body(body).with_timeout(limits)
+    } catch {
+        _ => fail Failure { status: .None, detail: "LINEAR_API_KEY is not a valid HTTP header value", transient: false }
+    }
+    let reply = exchange(req, PREVIEW_BYTES + c.token.len()) catch {
+        e => fail Failure { status: .None, detail: sanitize(reason(e), c.token), transient: is_transient(e) }
+    }
+    let status: Option<u16> = .Some(reply.status)
+    if !is_success(reply.status) { fail Failure { status, detail: failure_detail(reply, c.token), transient: false } }
+    if reply.broken.len() > 0 { fail Failure { status: .None, detail: sanitize(reply.broken, c.token), transient: true } }
+    if reply.truncated { fail Failure { status, detail: "response exceeds $MAX_RESPONSE_BYTES bytes", transient: false } }
+    let source = std.text.from_utf8_lossy(reply.body)
+    axi.json.parse(source) catch {
+        axi.json.Invalid { detail } => fail Failure { status, detail: preview("$source: $detail", c.token, false), transient: false }
+    }
+}
+
+fn status_text(f: Failure) -> str {
+    match f.status {
+        .Some(code) => "HTTP $code"
+        .None => "connection failure"
+    }
+}
+
+fn should_retry(f: Failure, access: Access) -> bool {
+    if access != .Read { return false }
+    match f.status {
+        .Some(code) => code == 500 || code == 502 || code == 503 || code == 504
+        .None => f.transient
+    }
+}
+
+/// Runs one GraphQL document and returns its `data`.
+pub fn Client.request(c: Client, query: str, variables: Vec<axi.json.Field>, access: Access) -> axi.json.Node needs { Calls } fails { axi.fault.Fault } {
+    let body = axi.json.pretty(.Object([axi.json.member("query", axi.json.text(query)), axi.json.member("variables", .Object(variables.clone()))]))
+    let attempt: u64 = 1
+    while true {
+        let start = std.sys.Clock.now()
+        let result = try c.send(body)
+        axi.timing.record("graphqlAttempt", axi.timing.since(start))
+        match result {
+            .Ok(value) => return c.data_of(value)?
+            .Err(failure) => {
+                if attempt >= MAX_ATTEMPTS || !should_retry(failure, access) {
+                    fail axi.fault.network("${status_text(failure)}: ${failure.detail}")
+                }
+                axi.timing.record("graphqlRetry", 0)
+                std.sys.Stdio.eprintln("retrying Linear request after transient ${status_text(failure)} (attempt $attempt/$MAX_ATTEMPTS)")
+                std.sys.Clock.sleep(std.time.Duration { ns: if attempt == 1 { 50_000_000 } else { 100_000_000 } })
+                attempt += 1
+            }
+        }
+    }
+    fail axi.fault.network("connection failure")
+}
+
+fn Client.data_of(c: Client, value: axi.json.Node) -> axi.json.Node fails { axi.fault.Fault } {
+    if value.get("errors") is .Some(errors) {
+        let none = if errors is .List(items) { items.len() == 0 } else { false }
+        if !none { fail axi.fault.api(preview(axi.json.compact(errors), c.token, false)) }
+    }
+    if value.get("data") is .Some(data) { data.to_owned() } else { value.clone() }
+}
+
+/// Runs a document for every page of its first connection and joins the `nodes` of all pages.
+pub fn Client.paginate(c: Client, query: str, variables: Vec<axi.json.Field>, access: Access) -> axi.json.Node needs { Calls } fails { axi.fault.Fault } {
+    let vars = variables.clone()
+    let first = c.request(query, vars, access)?
+    let path: Vec<str> = []
+    if !find_connection(first, mut path) { return first }
+    let nodes: Vec<axi.json.Node> = []
+    let page = first.clone()
+    let info: axi.json.Node = .Null
+    while true {
+        let found: Vec<str> = []
+        if !find_connection(page, mut found) { break }
+        let same = found.len() == path.len()
+        for i in 0..std.num.min(found.len(), path.len()) { same = same && found[i] == path[i] }
+        if !same { fail axi.fault.api("paginated response connection changed") }
+        let connection = page.clone()
+        for key in path { connection = connection.member_or_null(key) }
+        if connection.get("nodes") is .Some(.List(items)) {
+            for item in items { nodes.push(item.clone()) }
+        }
+        info = connection.member_or_null("pageInfo")
+        if !(info.member_or_null("hasNextPage").as_bool() ?? false) { break }
+        axi.json.put(mut vars, "after", axi.json.optional(info.member_or_null("endCursor").as_text()))
+        page = c.request(query, vars, access)?
+    }
+    with_connection(first, path, 0, nodes, info)
+}
+
+fn find_connection(n: axi.json.Node, mut path: Vec<str>) -> bool {
+    match n {
+        .Object(fields) => {
+            let has_nodes = if n.get("nodes") is .Some(v) { v is .List(_) } else { false }
+            let has_info = if n.get("pageInfo") is .Some(v) { v is .Object(_) } else { false }
+            if has_nodes && has_info { return true }
+            for f in fields {
+                path.push(f.key.clone())
+                if find_connection(f.value, mut path) { return true }
+                path.truncate(path.len() - 1)
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+fn with_connection(n: axi.json.Node, path: Vec<str>, depth: u64, nodes: Vec<axi.json.Node>, info: axi.json.Node) -> axi.json.Node {
+    match n {
+        .Object(fields) => {
+            let out = fields.clone()
+            if depth == path.len() {
+                axi.json.put(mut out, "nodes", .List(nodes.clone()))
+                axi.json.put(mut out, "pageInfo", info.clone())
+            } else {
+                axi.json.put(mut out, path[depth], with_connection(n.member_or_null(path[depth]), path, depth + 1, nodes, info))
+            }
+            .Object(out)
+        }
+        _ => n.clone()
+    }
+}
+
+/// Uploads a file to storage that Linear prepares and returns the address of the stored asset.
+pub fn Client.upload(c: Client, path: str, public: bool) -> str needs { Calls } fails { axi.fault.Fault } {
+    let data = read_upload(path)?
+    let filename = std.path.file_name(path) catch { _ => fail axi.fault.usage("invalid upload filename") }
+    let query = r"mutation FileUpload($contentType:String!,$filename:String!,$size:Int!,$makePublic:Boolean){fileUpload(contentType:$contentType,filename:$filename,size:$size,makePublic:$makePublic){success uploadFile{assetUrl uploadUrl headers{key value}}}}"
+    let result = c.request(query, [
+        axi.json.member("contentType", axi.json.text("application/octet-stream"))
+        axi.json.member("filename", axi.json.text(filename))
+        axi.json.member("size", axi.json.number(data.len()))
+        axi.json.member("makePublic", .Bool(public))
+    ], .Write)?
+    let prepared = result.member_or_null("fileUpload")
+    let .Some(target) = prepared.get("uploadFile") else { fail axi.fault.api("Linear did not return upload URL") }
+    let .Some(url) = target.member_or_null("uploadUrl").as_text() else { fail axi.fault.api("Linear upload response missing uploadUrl") }
+    let limits = http.ClientTimeout { connect_ms: 10_000, headers_ms: 0, total_ms: 0, idle_ms: 60_000 }
+    let req = try {
+        http.ClientRequest.put(url).with_header("Content-Type", "application/octet-stream")?.with_bytes_body(move data).with_timeout(limits)
+    } catch {
+        _ => fail axi.fault.network("invalid upload header")
+    }
+    let reply = exchange(req, PREVIEW_BYTES + c.token.len()) catch {
+        e => fail axi.fault.network(sanitize(reason(e), c.token))
+    }
+    if !is_success(reply.status) { fail axi.fault.network("HTTP ${reply.status}: ${failure_detail(reply, c.token)}") }
+    let .Some(asset) = target.member_or_null("assetUrl").as_text() else { fail axi.fault.api("Linear upload response missing assetUrl") }
+    asset
+}
+
+fn read_upload(path: str) -> Vec<u8> needs { std.sys.Fs } fails { axi.fault.Fault } {
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        if std.sys.Fs.stat(real)?.len > MAX_UPLOAD_BYTES { fail axi.fault.usage("file exceeds Linear 100MB upload limit") }
+        std.sys.Fs.read(real)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail axi.fault.usage("$path: $kind")
+        axi.fault.Fault { kind, message } => fail axi.fault.Fault { kind, message }
+    }
+}
+
+fn failure_detail(r: Reply, token: str) -> str {
+    if r.broken.len() > 0 { return sanitize(r.broken, token) }
+    let source = std.text.from_utf8_lossy(r.body)
+    if !r.truncated {
+        if (try axi.json.parse(source)).ok() is .Some(value) {
+            if value.get("errors") is .Some(errors) { return preview(axi.json.compact(errors), token, false) }
+        }
+    }
+    preview(source, token, r.truncated)
+}
+
+fn preview(source: str, token: str, truncated: bool) -> str {
+    let clean = sanitize(source, token)
+    let end = clean.floor_char_boundary(std.num.min(clean.len(), PREVIEW_BYTES))
+    if truncated || source.len() > PREVIEW_BYTES || clean.len() > PREVIEW_BYTES { return "${clean[0..end]}… [truncated]" }
+    clean
+}
+
+/// Hides the configured token and anything shaped like a Linear API key.
+fn sanitize(source: str, token: str) -> str {
+    let left = source.replace(token, "[redacted]")
+    let out = ""
+    while (try left.find("lin_api_")).ok() is .Some(at) {
+        out.push(left[0..at])
+        out.push("[redacted-token]")
+        let end = at
+        for c in left[at..].chars() {
+            if std.text.is_whitespace(c) || c == '"' || c == '\'' || c == ',' || c == '}' || c == ']' { break }
+            end += std.text.from_scalar(c).len()
+        }
+        left = left[end..].clone()
+    }
+    out.push(left)
+    out
+}
