@@ -1,0 +1,56 @@
+namespace axi.linear
+
+const MAX_UPLOAD_BYTES: u64 = 104_857_600
+const UPLOAD: str = r"mutation FileUpload($contentType:String!,$filename:String!,$size:Int!,$makePublic:Boolean){fileUpload(contentType:$contentType,filename:$filename,size:$size,makePublic:$makePublic){success uploadFile{assetUrl uploadUrl headers{key value}}}}"
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct UploadFile {
+    upload_url: Option<str>
+    asset_url: Option<str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct FileUpload {
+    upload_file: Option<UploadFile>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct UploadReply {
+    file_upload: Option<FileUpload>
+}
+
+fn read_upload(path: str) -> Vec<u8> needs { std.sys.Fs } fails { axi.fault.Fault } {
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        let size = std.sys.Fs.stat(real)?.len
+        if size > MAX_UPLOAD_BYTES { fail .Usage("file exceeds Linear 100MB upload limit") }
+        std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(real, MAX_UPLOAD_BYTES)?)
+    } catch {
+        std.sys.IoError { kind, .. } => fail .Usage("$path: $kind")
+        _ => ?
+    }
+}
+
+/// Uploads a file to storage that Linear prepares and returns the address of the stored asset.
+pub fn Client.upload(c: Client, path: str, public: bool) -> str needs { Calls } fails { axi.fault.Fault } {
+    let data = read_upload(path)?
+    let filename = std.path.file_name(path) catch { _ => fail .Usage("invalid upload filename") }
+    let kind = "application/octet-stream"
+    let variables = axi.json.Object.new().with("contentType", kind).with("filename", filename).with("size", data.len()).with("makePublic", public)
+    let .Some(UploadReply { file_upload: .Some(FileUpload { upload_file: .Some(target) }) }) = c.request(UPLOAD, variables, .Write)?.decode<UploadReply>() else {
+        fail .Api("Linear did not return upload URL")
+    }
+    let .Some(url) = target.upload_url else { fail .Api("Linear upload response missing uploadUrl") }
+    if !is_safe(url) { fail .Network("upload URL must use HTTPS") }
+    let limits = http.ClientTimeout { connect_ms: 10_000, headers_ms: 0, total_ms: 0, idle_ms: 60_000 }
+    let req = http.ClientRequest.put(url).with_header("Content-Type", kind) catch { _ => fail .Network("invalid upload header") }
+    let res = http.Client.execute((move req).with_bytes_body(move data).with_timeout(limits).with_max_response_bytes(MAX_RESPONSE_BYTES)) catch {
+        e => fail .Network(c.failure(e).detail)
+    }
+    if !is_success(res.status) { fail .Network("HTTP ${res.status}: ${c.refusal(res.body)}") }
+    let .Some(asset) = target.asset_url else { fail .Api("Linear upload response missing assetUrl") }
+    asset.clone()
+}

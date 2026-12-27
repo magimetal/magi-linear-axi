@@ -1,0 +1,20 @@
+namespace axi.commands
+
+test "the issue identifier is a branch part that ends in a number" {
+    let cases = [("x/ENG-9", "ENG-9"), ("eng-5", "ENG-5"), ("a-1b/zz-22", "ZZ-22")]
+    for c in cases { assert (branch_identifier(c.0) ?? "") == c.1 }
+    for branch in ["main", "", "me/eng-77-thing"] { assert branch_identifier(branch).is_none() }
+}
+
+test "setup keeps other hooks and leaves one of its own" {
+    let source = r#"{"z":1,"hooks":{"Stop":[],"SessionStart":[{"command":"keep"},{"command":"/old/magi-linear-axi","n":1},{"command":"magi-linear-axi"}]}}"#
+    let merged = merge_hooks("f", source, "/new/magi-linear-axi", false)?
+    assert (std.json.decode<axi.json.Raw>(merged)?).text.replace(" ", "").replace("\n", "") == r#"{"z":1,"hooks":{"Stop":[],"SessionStart":[{"command":"keep"},{"command":"/new/magi-linear-axi","n":1}]}}"#
+    assert merge_hooks("f", merged, "/new/magi-linear-axi", false)? == merged
+}
+
+test "setup refuses settings of another shape" {
+    for source in ["[]", "{", r#"{"hooks":1}"#, r#"{"hooks":{"SessionStart":{}}}"#] {
+        assert (try merge_hooks("f", source, "/x", true)).is_err()
+    }
+}

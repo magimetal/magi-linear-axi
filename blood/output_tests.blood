@@ -1,0 +1,27 @@
+namespace axi.output
+
+fn toon(source: str) -> str {
+    let doc = std.json.Doc.parse(source) catch { std.json.Bad { .. } => return "bad" }
+    std.text.from_utf8_lossy(format(doc.root(), Style {}))
+}
+
+test "numbers have no exponent and no trailing zeros" {
+    let cases = [("1.5", "1.5"), ("1.0", "1"), ("1e21", "1000000000000000000000"), ("1.5e-7", "0.00000015"), ("-0.0", "0"), ("42", "42"), ("-2.25", "-2.25")]
+    for c in cases { assert toon(c.0) == "${c.1}\n" }
+}
+
+test "text that could be read as another value is quoted" {
+    let cases = [("", "\"\""), ("true", "\"true\""), ("05", "\"05\""), ("a:b", "\"a:b\""), (" x", "\" x\""), ("two words", "two words")]
+    for c in cases { assert toon(std.json.encode(c.0)) == "${c.1}\n" }
+}
+
+test "a list of equal flat objects is a table" {
+    assert toon(r#"{"a":[{"x":1,"y":"b"},{"y":"c","x":2}]}"#) == "a[2]{x,y}:\n  1,b\n  2,c\n"
+    assert toon(r#"{"a":[]}"#) == "a[0]:\n"
+}
+
+test "a long string is cut between characters" {
+    assert clip(std.text.repeat("é", 240), 240).is_none()
+    let .Some(short) = clip(std.text.repeat("é", 241), 240) else { assert false; return }
+    assert std.text.from_utf8_lossy(short) == "${std.text.repeat("é", 240)}… [truncated, 241 chars]"
+}

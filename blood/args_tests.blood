@@ -1,0 +1,31 @@
+namespace axi.args
+
+fn parsed(line: str) -> Option<Args> {
+    let words: Vec<str> = []
+    for word in line.split(" ") { words.push(word.clone()) }
+    let .Some(found) = (try cli.matches(cli.describe<Args>(""), words)).ok() else { return .None }
+    (try read(move found, words)).ok()
+}
+
+test "a separate value that looks like an option is refused" {
+    for line in ["team create -n x --description --bogus", "team create -n -x", "issue create --title x --priority -3", "setup --path --claude", "--endpoint --full team list"] {
+        assert parsed(line).is_none()
+    }
+}
+
+test "an inline value, a lone hyphen and words after -- may start with a hyphen" {
+    for line in ["team create -n x --description=--bogus", "team create -n x --description -", "api -- -x"] {
+        assert parsed(line).is_some()
+    }
+}
+
+test "a short option may use an equals sign" {
+    let .Some(Args { command: .Issue { command: .Create(a) }, .. }) = parsed("issue create -t=x=y --description=z") else { assert false; return }
+    assert a.title == .Some("x=y")
+    assert a.description == .Some("z")
+}
+
+test "options that issue itself does not have are refused" {
+    assert parsed("issue").is_some()
+    assert parsed("issue --limit 3").is_none()
+}

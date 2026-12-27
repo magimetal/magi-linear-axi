@@ -1,322 +1,48 @@
 namespace axi.json
 
-/// A JSON value with serde_json semantics: objects keep insertion order, a repeated key keeps its
-/// first position and last value, and `Num` holds the number as serde_json prints it.
-pub enum Node {
-    Null
-    Bool { value: bool }
-    Num { text: str }
-    Str { value: str }
-    List { items: Vec<Node> }
-    Object { fields: Vec<Field> }
+/// One JSON value, kept as its source text.
+@derive(std.Json)
+@std.Json(transparent)
+pub struct Raw {
+    @std.Json(raw)
+    pub text: str
 }
 
-pub struct Field {
-    pub key: str
-    pub value: Node
+pub const NULL: Option<str> = .None
+
+pub fn raw<T: std.Json>(value: T) -> Raw { Raw { text: std.json.encode(value) } }
+
+/// A JSON object whose values stay as text, so changing one field leaves the others as they were.
+@derive(std.Json)
+@std.Json(transparent)
+pub struct Object {
+    priv fields: Map<str, Raw>
 }
 
-pub struct Invalid {
-    pub detail: str
+pub fn Object.new() -> Object { Object { fields: Map.new() } }
+
+pub fn Object.is_empty(o: Object) -> bool { o.fields.len() == 0 }
+
+/// Sets `name`; a name that is already there keeps its position.
+pub fn Object.put<T: std.Json>(mut o: Object, name: str, value: T) {
+    o.fields.insert(name.clone(), raw(value))
 }
 
-/// A finite float split into its shortest decimal digits: `digits * 10^exponent`.
-struct Decimal {
-    negative: bool
-    digits: str
-    exponent: i64
+pub fn Object.with<T: std.Json>(move o: Object, name: str, value: T) -> Object {
+    o.put(name, value)
+    o
 }
 
-pub fn text(s: str) -> Node { .Str(s.clone()) }
-
-pub fn member(key: str, move value: Node) -> Field { Field { key: key.clone(), value: move value } }
-
-pub fn texts(items: Vec<str>) -> Node {
-    let out: Vec<Node> = []
-    for s in items { out.push(text(s)) }
-    .List(out)
+/// Sets `name` only when there is a value.
+pub fn Object.with_some<T: std.Json>(move o: Object, name: str, value: Option<T>) -> Object {
+    if value is .Some(v) { o.put(name, v) }
+    o
 }
 
-pub fn optional(value: Option<str>) -> Node {
-    match value {
-        .Some(s) => text(s)
-        .None => .Null
-    }
+/// The field `name` as a `T`, or nothing when it is absent or has another type.
+pub fn Object.get<T: std.Json>(o: Object, name: str) -> Option<T> {
+    let .Some(found) = o.fields.get_view(name) else { return .None }
+    (try std.json.decode<T>(found.text)).ok()
 }
 
-/// An object with one member.
-pub fn object(key: str, move value: Node) -> Node { .Object([Field { key: key.clone(), value: move value }]) }
-
-pub fn number(n: u64) -> Node { .Num("$n") }
-
-pub fn signed(n: i64) -> Node { .Num("$n") }
-
-/// Writes `key` the way an insertion-ordered map does: replace in place, else append.
-pub fn put(mut fields: Vec<Field>, key: str, move value: Node) {
-    for i in 0..fields.len() {
-        if fields[i].key == key {
-            fields[i].value = move value
-            return
-        }
-    }
-    fields.push(Field { key: key.clone(), value: move value })
-}
-
-/// Removes `key` by moving the last field into its slot, as serde_json's ordered map does.
-pub fn take(mut fields: Vec<Field>, key: str) -> Option<Node> {
-    for i in 0..fields.len() {
-        if fields[i].key == key {
-            let found = fields.swap_remove(i) catch { std.NotFound { .. } => return .None }
-            return .Some(found.value)
-        }
-    }
-    .None
-}
-
-pub fn Node.get(n: Node, key: str) -> Option<view Node> {
-    match n {
-        .Object(fields) => {
-            for i in 0..fields.len() {
-                if fields[i].key == key { return .Some(fields[i].value) }
-            }
-            .None
-        }
-        _ => .None
-    }
-}
-
-/// The member `key`, or null when there is none.
-pub fn Node.member_or_null(n: Node, key: str) -> Node {
-    if n.get(key) is .Some(value) { value.to_owned() } else { .Null }
-}
-
-pub fn Node.as_text(n: Node) -> Option<str> {
-    match n {
-        .Str(value) => .Some(value.clone())
-        _ => .None
-    }
-}
-
-pub fn Node.as_bool(n: Node) -> Option<bool> {
-    match n {
-        .Bool(value) => .Some(value)
-        _ => .None
-    }
-}
-
-pub fn Node.is_null(n: Node) -> bool { n is .Null }
-
-pub fn parse(source: str) -> Node fails { Invalid } {
-    let parsed = std.json.Value.parse(source) catch {
-        std.json.Bad { at, expected, found, .. } => fail Invalid { detail: "expected $expected at byte $at, found $found" }
-    }
-    from_std(parsed)?
-}
-
-fn from_std(v: std.json.Value) -> Node fails { Invalid } {
-    match v {
-        .Null => .Null
-        .Bool(value) => .Bool(value)
-        .Number(value) => .Num(canonical_number(value.text)?)
-        .Str(value) => .Str(value.clone())
-        .List(items) => {
-            let out: Vec<Node> = []
-            for i in 0..items.len() { out.push(from_std(items.get(i))?) }
-            .List(out)
-        }
-        .Object { keys, values } => {
-            let out: Vec<Field> = []
-            for i in 0..keys.len() { put(mut out, keys.get(i), from_std(values.get(i))?) }
-            .Object(out)
-        }
-    }
-}
-
-fn canonical_number(source: str) -> str fails { Invalid } {
-    let is_float = source.contains(".") || source.contains("e") || source.contains("E") || source == "-0"
-    if !is_float {
-        if source.starts_with("-") {
-            if (try std.num.parse_i64(source)).ok() is .Some(n) { return "$n" }
-        } else {
-            if (try std.num.parse_u64(source)).ok() is .Some(n) { return "$n" }
-        }
-    }
-    let value = std.num.parse_f64(source) catch { _ => fail Invalid { detail: "invalid number $source" } }
-    if !value.is_finite() { fail Invalid { detail: "number out of range: $source" } }
-    float_text(value)
-}
-
-fn split_float(value: f64) -> Decimal {
-    let shown = "$value"
-    let negative = shown.starts_with("-")
-    let body = if negative { shown[1..].clone() } else { shown.clone() }
-    let exponent: i64 = 0
-    let mantissa = body.clone()
-    if (try body.find("e")).ok() is .Some(at) {
-        exponent = std.num.parse_i64(body[at + 1..]) ?? 0
-        mantissa = body[0..at].clone()
-    }
-    let digits = mantissa.clone()
-    if (try mantissa.find(".")).ok() is .Some(dot) {
-        digits = "${mantissa[0..dot]}${mantissa[dot + 1..]}"
-        exponent -= (mantissa.len() - dot - 1).to_i64()
-    }
-    let from: u64 = 0
-    while from + 1 < digits.len() && digits.byte(from) == '0' { from += 1 }
-    let to = digits.len()
-    while to > from + 1 && digits.byte(to - 1) == '0' {
-        to -= 1
-        exponent += 1
-    }
-    Decimal { negative, digits: digits[from..to].clone(), exponent }
-}
-
-/// Formats a float as serde_json does: `1.0`, `0.00001`, `1e+16`, `1.5e-7`.
-fn float_text(value: f64) -> str {
-    let d = split_float(value)
-    let sign = if d.negative { "-" } else { "" }
-    if d.digits == "0" { return "${sign}0.0" }
-    let count = d.digits.len().to_i64()
-    let point = count + d.exponent
-    if d.exponent >= 0 && point <= 16 {
-        return "$sign${d.digits}${std.text.repeat("0", d.exponent.to_u64())}.0"
-    }
-    if point > 0 && point <= 16 {
-        let at = point.to_u64()
-        return "$sign${d.digits[0..at]}.${d.digits[at..]}"
-    }
-    if point > -5 && point <= 0 {
-        return "${sign}0.${std.text.repeat("0", (0 - point).to_u64())}${d.digits}"
-    }
-    let power = if point > 0 { "+${point - 1}" } else { "${point - 1}" }
-    if count == 1 { return "$sign${d.digits}e$power" }
-    "$sign${d.digits[0..1]}.${d.digits[1..]}e$power"
-}
-
-/// Formats a serde_json number without an exponent or trailing zeros, as TOON requires.
-pub fn plain_number(source: str) -> str {
-    if !source.contains(".") && !source.contains("e") { return source.clone() }
-    let value = std.num.parse_f64(source) ?? 0.0
-    let d = split_float(value)
-    if d.digits == "0" { return "0" }
-    let sign = if d.negative { "-" } else { "" }
-    if d.exponent >= 0 {
-        let limit: f64 = 9223372036854775807.0
-        if value.abs() <= limit { return "${value.to_i64()}" }
-        return "$sign${d.digits}${std.text.repeat("0", d.exponent.to_u64())}"
-    }
-    let point = d.digits.len().to_i64() + d.exponent
-    if point > 0 {
-        let at = point.to_u64()
-        return "$sign${d.digits[0..at]}.${d.digits[at..]}"
-    }
-    "${sign}0.${std.text.repeat("0", (0 - point).to_u64())}${d.digits}"
-}
-
-pub fn quote(s: str) -> str {
-    let out = ""
-    write_text(mut out, s)
-    out
-}
-
-fn write_text(mut out: str, s: str) {
-    out.push("\"")
-    let start: u64 = 0
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        if c >= 32 && c != '"' && c != '\\' { continue }
-        out.push(s[start..i])
-        start = i + 1
-        match c {
-            '"' => out.push("\\\"")
-            '\\' => out.push("\\\\")
-            '\n' => out.push("\\n")
-            '\r' => out.push("\\r")
-            '\t' => out.push("\\t")
-            8 => out.push("\\b")
-            12 => out.push("\\f")
-            _ => {
-                let hex = "0123456789abcdef"
-                let hi = (c >> 4).to_u64()
-                let lo = (c & 15).to_u64()
-                out.push("\\u00")
-                out.push(hex[hi..hi + 1])
-                out.push(hex[lo..lo + 1])
-            }
-        }
-    }
-    out.push(s[start..])
-    out.push("\"")
-}
-
-pub fn compact(n: Node) -> str {
-    let out = ""
-    write_compact(mut out, n)
-    out
-}
-
-fn write_compact(mut out: str, n: Node) {
-    match n {
-        .Null => out.push("null")
-        .Bool(value) => out.push(if value { "true" } else { "false" })
-        .Num(source) => out.push(source)
-        .Str(value) => write_text(mut out, value)
-        .List(items) => {
-            out.push("[")
-            for i in 0..items.len() {
-                if i > 0 { out.push(",") }
-                write_compact(mut out, items[i])
-            }
-            out.push("]")
-        }
-        .Object(fields) => {
-            out.push("{")
-            for i in 0..fields.len() {
-                if i > 0 { out.push(",") }
-                write_text(mut out, fields[i].key)
-                out.push(":")
-                write_compact(mut out, fields[i].value)
-            }
-            out.push("}")
-        }
-    }
-}
-
-pub fn pretty(n: Node) -> str {
-    let out = ""
-    write_pretty(mut out, n, 0)
-    out
-}
-
-fn new_line(mut out: str, depth: u64) {
-    out.push("\n")
-    for _ in 0..depth { out.push("  ") }
-}
-
-fn write_pretty(mut out: str, n: Node, depth: u64) {
-    match n {
-        .List(items) if items.len() > 0 => {
-            out.push("[")
-            for i in 0..items.len() {
-                if i > 0 { out.push(",") }
-                new_line(mut out, depth + 1)
-                write_pretty(mut out, items[i], depth + 1)
-            }
-            new_line(mut out, depth)
-            out.push("]")
-        }
-        .Object(fields) if fields.len() > 0 => {
-            out.push("{")
-            for i in 0..fields.len() {
-                if i > 0 { out.push(",") }
-                new_line(mut out, depth + 1)
-                write_text(mut out, fields[i].key)
-                out.push(": ")
-                write_pretty(mut out, fields[i].value, depth + 1)
-            }
-            new_line(mut out, depth)
-            out.push("}")
-        }
-        _ => write_compact(mut out, n)
-    }
-}
+pub fn Object.contains(o: Object, name: str) -> bool { o.fields.contains(name) }

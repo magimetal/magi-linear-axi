@@ -11,6 +11,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 - Add an experimental, separate implementation in Blood under `blood/`, with scripts that compare it with the Rust version. It is not part of the crates.io package and is not for production use.
 - Add macOS and Linux prerelease builds of the Blood version under `blood-v*` tags.
 
+### Changed
+
+- Rebuild the Blood version on the Blood standard library and packages: typed commands with derived help and completions, one pooled HTTP client, and output written straight from the parsed reply. It no longer offers Elvish and PowerShell completions; `blood/README.md` lists all differences.
+
 ## [0.2.3] - 2026-08-10
 
 ### Changed

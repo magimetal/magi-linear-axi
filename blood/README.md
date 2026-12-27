@@ -14,7 +14,7 @@ Prereleases have tags that start with `blood-v` on the [releases page](https://g
 | `linux-x86_64`, `linux-arm64` | glibc 2.34 or later (for example Ubuntu 22.04) |
 
 ```sh
-version=0.2.3-alpha.2
+version=0.2.3-alpha.3
 target=macos-arm64
 url=https://github.com/magimetal/magi-linear-axi/releases/download/blood-v$version
 curl -fLO "$url/magi-linear-axi-blood-$version-$target.tar.gz"
@@ -40,7 +40,7 @@ blood build axi.main -o build/magi-linear-axi
 ./build/magi-linear-axi --help
 ```
 
-Commands, options, output, exit codes and configuration are the same as in the [CLI reference](https://github.com/magimetal/magi-linear-axi/blob/main/docs/reference.md).
+Commands, options, command output, exit codes and configuration are the same as in the [CLI reference](https://github.com/magimetal/magi-linear-axi/blob/main/docs/reference.md), except for the differences below.
 
 `setup` writes the absolute path of the program that runs it. Running `setup` from this build points the agent hooks at this build; run it from the Rust build to change them back.
 
@@ -55,13 +55,23 @@ python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/bu
 ```
 
 - `contract.sh` builds the Blood program and runs the unchanged Rust integration tests against it.
-- `differential.py` gives both programs the same input and compares output, exit codes, requests and written files. It covers every help page and completion script, fixed scenarios, random command lines and random JSON. `--seed` and `--cases` select other random input.
+- `differential.py` gives both programs the same input and compares output, exit codes, requests and written files. It checks that every command and option is offered, and covers fixed scenarios, random command lines and random JSON. The wording of help pages, completions and refused command lines is not compared. `--seed` and `--cases` select other random input.
 
 ## Known differences
 
 | Area | Rust | Blood |
 |---|---|---|
-| Upload memory | Streams the file | Holds the file in memory: about 214 MB peak for a 100 MiB file, against 6 MB |
+| Upload memory | Streams the file | Holds the file in memory twice: about 214 MB peak for a 100 MiB file, against 6 MB. The `http` package has no streamed request body |
+| Completions | Bash, Elvish, Fish, PowerShell, Zsh | Bash, Fish, Zsh |
+| Help and refused command lines | `clap` wording | `std.cli` wording |
+| Repeated flag, such as `--full --full` | Refused | Accepted |
+| `--format`, `--endpoint` or `--workspace` both before and after a subcommand | Last one wins | Refused |
+| `--help` with another wrong argument | Can report the wrong argument | Can show the help page |
+| `--limit` without `--fields`, with `--web` or `--app` | Ignored | Refused |
+| `issue` without a subcommand | Asks Linear for 0 issues | Asks for 50, like `issue list` |
+| Pagination when the cursor does not advance | Loops | Fails with an API error |
+| Numbers in `--variable` and `--variables-json` | `1e3` is sent as `1000.0` | Sent as written |
+| Certificate authorities | Built into the program | macOS: `/etc/ssl/cert.pem`, or the Keychain when that file cannot be read. Linux: the system file. Changes in the Keychain have no effect while the file exists |
 | Redirects | Follows 301, 302 and 303 with a GET request; fails on 307 and 308 | Follows none; reports the HTTP status as an error |
 | Library error text (JSON, TOML, files, connections) | Library wording | Other wording; type and exit code are the same |
 | Codex `config.toml` in `setup` | Rewrites the file and drops comments | Changes only `features.hooks` and keeps comments |
@@ -71,11 +81,12 @@ python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/bu
 
 | Path | Contents |
 |---|---|
-| `main.blood` | Command dispatch and exit codes |
-| `cli/` | Command tree, parser, help, suggestions, completions |
+| `main.blood` | Command dispatch, exit codes and host services |
+| `args.blood` | The command line as types; `std.cli` derives the parser, help and completions from them |
 | `commands/` | Issue, resource, raw API, schema and setup commands |
-| `client.blood` | GraphQL requests, retries, pagination, uploads, key redaction |
-| `json.blood`, `toon.blood`, `output.blood` | Data model and output |
+| `linear/` | GraphQL requests, retries, key redaction, pagination, uploads |
+| `json.blood`, `toon.blood`, `output.blood` | JSON values and output |
+| `trust.blood` | Where the certificate authorities come from |
 | `config.blood`, `fault.blood`, `timing.blood` | Configuration, errors, timing |
 
-A change to the CLI contract belongs in both versions. Keep the version in `package.blood` and `cli/schema.blood` equal to `Cargo.toml`.
+A change to the CLI contract belongs in both versions. Keep the version in `package.blood` and `args.blood` equal to `Cargo.toml`.

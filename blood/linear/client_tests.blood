@@ -1,0 +1,61 @@
+namespace axi.linear
+
+const URL: str = "http://127.0.0.1:9/graphql"
+const SECOND_PAGE: str = r#"{"data":{"a":{"nodes":[3],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}}"#
+
+fn client() -> Client fails { axi.fault.Fault } { Client.new(URL.clone(), "secret")? }
+
+fn reply(source: str) -> Reply {
+    let body = std.bytes.Bytes.new()
+    body.push_str(source)
+    Reply { status: 200, body: std.bytes.Bytes.into_vec(move body) }
+}
+
+test "the key goes only to HTTPS or this computer" {
+    for url in ["https://api.linear.app/graphql", "http://127.0.0.1:9/graphql", "http://localhost", "http://LOCALHOST:1/x", "http://[::1]:9/x"] { assert is_safe(url) }
+    for url in ["http://evil.test/graphql", "http://localhost.evil.test/", "http://127.0.0.1@evil.test/", "http://evil.test/127.0.0.1", "http://evil.test#localhost", "http://10.0.0.1/", "ftp://localhost/", "nonsense", ""] { assert !is_safe(url) }
+}
+
+test "the key and anything shaped like a key are hidden" {
+    assert sanitize("a secret b lin_api_abc123, c", "secret") == "a [redacted] b [redacted-token], c"
+}
+
+test "a read is sent three times at most, a write once" {
+    for c in [(Access.Read, 503u16, 3u64), (Access.Write, 503u16, 1u64), (Access.Read, 429u16, 1u64)] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null, http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/graphql", c.1, "busy")
+            assert (try client()?.request("q", axi.json.Object.new(), c.0)).is_err()
+            assert http.ClientStubCtrl.request_count() == c.2
+        }
+    }
+}
+
+test "a write is not sent again after a lost connection" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_error(.Post, .Any, .Transport { detail: "reset" })
+        assert (try client()?.request("q", axi.json.Object.new(), .Write)).is_err()
+        assert http.ClientStubCtrl.request_count() == 1
+        assert (try client()?.request("q", axi.json.Object.new(), .Read)).is_err()
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}
+
+test "pages are joined in place" {
+    let first = reply(r#"{"data":{"a":{"nodes":[1,{"n":2.0}],"x":"y","pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}}"#)
+    let pages = Pages {}
+    assert first.connection_path(mut pages.path)
+    pages.add(first)?
+    assert pages.next_cursor() == .Some("c1")
+    pages.add(reply(r#"{"data":{"a":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}"#))?
+    assert pages.next_cursor() == .None
+    pages.add(reply(SECOND_PAGE))?
+    assert pages.join(first).source() == r#"{"a":{"nodes":[1,{"n":2.0},3],"x":"y","pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}"#
+}
+
+test "a cursor that does not advance ends pagination" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql", 200, SECOND_PAGE)
+        assert (try client()?.paginate("q", axi.json.Object.new(), .Write)).is_err()
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}

@@ -1,71 +1,110 @@
 namespace axi.output
 
-/// Longest string, in Unicode code points, that default output prints in full.
-pub const MAX_CHARS: u64 = 240
+/// Longest string, in characters, that default output prints in full.
+const MAX_CHARS: u64 = 240
 
 @derive(Copy)
 pub struct Style {
-    pub json: bool
-    pub full: bool
+    pub json: bool = false
+    pub full: bool = false
 }
 
-/// Shortens every long string value; object keys stay as they are.
-pub fn shorten(n: axi.json.Node) -> axi.json.Node {
-    match n {
-        .Str(value) => .Str(shorten_text(value))
-        .List(items) => {
-            let out: Vec<axi.json.Node> = []
-            for item in items { out.push(shorten(item)) }
-            .List(out)
-        }
-        .Object(fields) => {
-            let out: Vec<axi.json.Field> = []
-            for f in fields { out.push(axi.json.Field { key: f.key.clone(), value: shorten(f.value) }) }
-            .Object(out)
-        }
-        _ => n.clone()
-    }
+@derive(std.Json)
+struct Problem {
+    @std.Json(rename: "type")
+    kind: str
+    code: u8
+    message: str
 }
 
-fn shorten_text(value: str) -> str {
-    if value.len() <= MAX_CHARS { return value.clone() }
+@derive(std.Json)
+struct Report {
+    error: Problem
+}
+
+/// The shortened form of a string with more than `limit` characters, or nothing when it fits.
+pub fn clip(text: [u8], limit: u64) -> Option<std.bytes.Bytes> {
+    if text.len() <= limit { return .None }
     let count: u64 = 0
-    let cut: u64 = 0
-    for c in value.chars() {
-        if count < MAX_CHARS { cut += std.text.from_scalar(c).len() }
+    let cut = text.len()
+    for i in 0..text.len() {
+        if text[i] >= 128 && text[i] < 192 { continue }
+        if count == limit { cut = i }
         count += 1
     }
-    if count <= MAX_CHARS { return value.clone() }
-    "${value[0..cut]}… [truncated, $count chars]"
+    if count <= limit { return .None }
+    let out = std.bytes.Bytes.with_capacity(cut + 40)
+    out.push_bytes(text[0..cut])
+    out.push_str("… [truncated, $count chars]")
+    .Some(out)
 }
 
-pub fn format(n: axi.json.Node, style: Style) -> str {
-    let shown = if style.full { n.clone() } else { shorten(n) }
-    if style.json { axi.json.compact(shown) } else { axi.toon.encode(shown) }
-}
-
-pub fn line(content: str) needs { std.sys.Stdio } fails { axi.fault.Fault } { text("$content\n")? }
-
-/// Writes `content` to stdout as it is.
-pub fn text(content: str) needs { std.sys.Stdio } fails { axi.fault.Fault } {
-    std.sys.Stdio.write_out(content) catch {
-        std.sys.IoError { kind, .. } => fail axi.fault.Fault { kind: .Output, message: "cannot write output: $kind" }
+fn write_json(mut out: std.bytes.Bytes, n: std.json.DocNode, limit: u64) {
+    let first = true
+    match n.kind() {
+        .Array => {
+            out.push_byte('[')
+            let items = n.elems()
+            while items.next(n) is .Some(item) {
+                if !first { out.push_byte(',') }
+                first = false
+                write_json(mut out, item, limit)
+            }
+            out.push_byte(']')
+        }
+        .Object => {
+            out.push_byte('{')
+            let fields = n.fields()
+            while fields.next(n) is .Some(f) {
+                if !first { out.push_byte(',') }
+                first = false
+                std.json.push_str_bytes(mut out, f.key())
+                out.push_byte(':')
+                write_json(mut out, f.value, limit)
+            }
+            out.push_byte('}')
+        }
+        .Str => {
+            let short: Option<std.bytes.Bytes> = if n.as_str_bytes() is .Some(text) { clip(text, limit) } else { .None }
+            if short is .Some(s) { std.json.push_str_bytes(mut out, s) } else { n.encode_into(mut out) }
+        }
+        _ => n.encode_into(mut out)
     }
 }
 
-pub fn render(n: axi.json.Node, style: Style) needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
-    let start = std.sys.Clock.now()
-    line(format(n, style))?
-    axi.timing.record("render", axi.timing.since(start))
+pub fn format(n: std.json.DocNode, style: Style) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(n.raw_bytes().len() + 64)
+    if style.json {
+        if style.full { n.encode_into(mut out) } else { write_json(mut out, n, MAX_CHARS) }
+    } else {
+        axi.toon.write(mut out, n, if style.full { std.u64.MAX } else { MAX_CHARS })
+    }
+    out.push_byte('\n')
+    out
+}
+
+/// Writes `content` to stdout as it is.
+pub fn text(content: [u8]) needs { std.sys.Stdio } fails { axi.fault.Fault } {
+    std.sys.Stdio.write_out(content) catch {
+        std.sys.IoError { kind, .. } => fail .Output("cannot write output: $kind")
+    }
+}
+
+fn format_value<T: std.Json>(value: T, style: Style) -> std.bytes.Bytes {
+    let source = std.json.encode(value)
+    let doc = std.json.Doc.parse(source) catch { std.json.Bad { .. } => return std.bytes.Bytes.new() }
+    format(doc.root(), style)
+}
+
+/// Prints a value that this program made, in the same formats as a reply from Linear.
+pub fn show<T: std.Json>(value: T, style: Style) needs { std.sys.Stdio } fails { axi.fault.Fault } {
+    text(format_value(value, style))?
 }
 
 /// Prints the structured error on stdout and the one-line diagnostic on stderr.
 pub fn report(f: axi.fault.Fault, json: bool) needs { std.sys.Stdio } {
-    let fields: Vec<axi.json.Field> = []
-    axi.json.put(mut fields, "type", axi.json.text(f.kind.label()))
-    axi.json.put(mut fields, "code", axi.json.number(f.exit_code().to_u64()))
-    axi.json.put(mut fields, "message", axi.json.text(f.message))
-    let body = axi.json.object("error", .Object(fields))
-    line(format(body, Style { json, full: true })) catch { axi.fault.Fault { .. } => {} }
-    std.sys.Stdio.eprintln("error[type=${f.kind.label()}, code=${f.exit_code()}]: ${f.message}")
+    let problem = Problem { kind: f.label(), code: f.exit_code(), message: f.message() }
+    std.sys.Stdio.eprintln("error[type=${problem.kind}, code=${problem.code}]: ${problem.message}")
+    // A closed stdout must not hide the failure's own exit code.
+    let _ = try show(Report { error: move problem }, Style { json, full: true })
 }

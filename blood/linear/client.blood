@@ -1,0 +1,188 @@
+namespace axi.linear
+
+const MAX_ATTEMPTS: u64 = 3
+const PREVIEW_BYTES: u64 = 512
+const MAX_RESPONSE_BYTES: u64 = 10_485_760
+
+/// Everything a Linear request can touch.
+pub bundle Calls = { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+
+/// Only a `Read` is ever sent again. `Write` covers mutations and raw API documents.
+@derive(Copy, Eq)
+pub enum Access {
+    Read
+    Write
+}
+
+pub struct Client {
+    priv endpoint: str
+    priv token: str
+}
+
+/// A checked JSON reply without GraphQL errors. It owns the received bytes; readers borrow them.
+pub struct Reply {
+    priv status: u16
+    priv body: Vec<u8>
+}
+
+@derive(std.Json)
+struct Request {
+    query: str
+    variables: axi.json.Object
+}
+
+/// `status` is absent when no complete reply arrived.
+struct Failure {
+    status: Option<u16>
+    detail: str
+    transient: bool = false
+}
+
+/// The parsed body. `Client.check` has already refused a body that is not JSON.
+fn Reply.doc(r: Reply) -> std.json.Doc from { r } {
+    std.json.Doc.parse_bytes(r.body) catch { std.json.Bad { .. } => std.json.Doc.new() }
+}
+
+/// The data as a `T`, or nothing when it has another shape.
+pub fn Reply.decode<T: std.Json>(r: Reply) -> Option<T> {
+    let doc = r.doc()
+    let root = doc.root()
+    let .Some(data) = root.get("data") else { return .None }
+    (try std.json.decode_bytes<T>(data.raw_bytes())).ok()
+}
+
+/// The data as output text.
+pub fn Reply.format(r: Reply, style: axi.output.Style) -> std.bytes.Bytes {
+    let doc = r.doc()
+    let root = doc.root()
+    if root.get("data") is .Some(data) { axi.output.format(data, style) } else { axi.output.format(root, style) }
+}
+
+/// The JSON source of the data.
+pub fn Reply.source(r: Reply) -> str {
+    let doc = r.doc()
+    let root = doc.root()
+    if root.get("data") is .Some(data) { std.text.from_utf8_lossy(data.raw_bytes()) } else { std.text.from_utf8_lossy(root.raw_bytes()) }
+}
+
+/// Whether the API key may be sent to `url`: over HTTPS, or to this computer.
+fn is_safe(url: str) -> bool {
+    let .Some(u) = (try http.parse_url(url)).ok() else { return false }
+    let host = std.text.lower(u.host)
+    u.scheme is .Https || host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+}
+
+pub fn Client.new(move endpoint: str, move token: str) -> Client fails { axi.fault.Fault } {
+    if !is_safe(endpoint) {
+        fail .Config(if std.text.lower(endpoint).starts_with("http://") { "GraphQL endpoint must use HTTPS" } else { "invalid GraphQL endpoint" })
+    }
+    Client { endpoint, token }
+}
+
+fn is_success(status: u16) -> bool { status >= 200 && status < 300 }
+
+/// Describes a failed exchange without its URL, because an upload URL is itself a credential.
+fn Client.failure(c: Client, e: http.ClientError) -> Failure {
+    let kind = match e {
+        .Response { status, kind, .. } => {
+            let detail = if kind is .BodyTooLarge { .. } { "response exceeds $MAX_RESPONSE_BYTES bytes" } else { "invalid HTTP response" }
+            return Failure { status: .Some(status), detail }
+        }
+        .Request { kind, .. } => kind.clone()
+    }
+    let transient = kind is .Connect(_) | .Dns { .. } | .Timeout(_) | .Transport(_) | .BodyRead(_)
+    let detail = match kind {
+        .Connect(detail) | .Transport(detail) | .BodyRead(detail) => detail.clone()
+        .Dns { host, detail } => "cannot resolve $host: $detail"
+        .Tls { detail, .. } => "TLS: $detail"
+        .Timeout(phase) => "timeout: $phase"
+        .InvalidUrl(_) => "invalid URL"
+        .InvalidHeader(_) => "invalid header"
+        _ => "request refused"
+    }
+    Failure { status: .None, detail: sanitize(detail, c.token), transient }
+}
+
+/// The GraphQL errors of a refused reply when it has any, else the start of its body.
+fn Client.refusal(c: Client, body: [u8]) -> str {
+    let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => return c.preview(body) }
+    let root = doc.root()
+    if root.get("errors") is .Some(errors) { c.preview(errors.raw_bytes()) } else { c.preview(body) }
+}
+
+fn Client.preview(c: Client, body: [u8]) -> str {
+    let clean = sanitize(std.text.from_utf8_lossy(body), c.token)
+    if clean.len() <= PREVIEW_BYTES && body.len() <= PREVIEW_BYTES { return clean }
+    "${clean[0..clean.floor_char_boundary(std.num.min(clean.len(), PREVIEW_BYTES))]}… [truncated]"
+}
+
+/// Hides the configured token and anything shaped like a Linear API key.
+fn sanitize(source: str, token: str) -> str {
+    let left = source.replace(token, "[redacted]")
+    let out = ""
+    while (try left.find("lin_api_")).ok() is .Some(at) {
+        out.push(left[0..at])
+        out.push("[redacted-token]")
+        let end = at
+        for c in left[at..].chars() {
+            if std.text.is_whitespace(c) || c == '"' || c == '\'' || c == ',' || c == '}' || c == ']' { break }
+            end += std.text.from_scalar(c).len()
+        }
+        left = left[end..].clone()
+    }
+    out.push(left)
+    out
+}
+
+fn Client.send(c: Client, req: http.ClientRequest) -> Reply needs { http.Client } fails { Failure } {
+    let res = http.Client.execute(req) catch { e => fail c.failure(e) }
+    let status: Option<u16> = .Some(res.status)
+    if !is_success(res.status) { fail Failure { status, detail: c.refusal(res.body) } }
+    Reply { status: res.status, body: res.body.clone() }
+}
+
+fn Failure.reason(f: Failure) -> str {
+    if f.status is .Some(code) { "HTTP $code" } else { "connection failure" }
+}
+
+fn Failure.may_retry(f: Failure, access: Access) -> bool {
+    access == .Read && (f.transient || f.status is .Some(500 | 502 | 503 | 504))
+}
+
+/// Runs one GraphQL document.
+pub fn Client.request(c: Client, query: str, variables: axi.json.Object, access: Access) -> Reply needs { Calls } fails { axi.fault.Fault } {
+    let body = std.json.encode_pretty(Request { query: query.clone(), variables: variables.clone() })
+    let limits = http.ClientTimeout { connect_ms: 10_000, headers_ms: 120_000, total_ms: 0, idle_ms: 60_000 }
+    let req = http.ClientRequest.post(c.endpoint).with_header("Authorization", c.token) catch {
+        _ => fail .Network("connection failure: LINEAR_API_KEY is not a valid HTTP header value")
+    }
+    req = (move req).with_json_body(body).with_timeout(limits).with_max_response_bytes(MAX_RESPONSE_BYTES)
+    let attempt: u64 = 1
+    let reply = loop {
+        let start = std.sys.Clock.now()
+        let result = try c.send(req)
+        axi.timing.record("graphqlAttempt", axi.timing.since(start))
+        match move result {
+            .Ok(reply) => break reply
+            .Err(f) => {
+                if attempt >= MAX_ATTEMPTS || !f.may_retry(access) { fail .Network("${f.reason()}: ${f.detail}") }
+                axi.timing.record("graphqlRetry", 0)
+                std.sys.Stdio.eprintln("retrying Linear request after transient ${f.reason()} (attempt $attempt/$MAX_ATTEMPTS)")
+                std.sys.Clock.sleep(std.time.Duration { ns: attempt.to_i64() * 50_000_000 })
+                attempt += 1
+            }
+        }
+    }
+    c.check(reply)?
+    reply
+}
+
+/// Fails when the reply is not JSON or carries GraphQL errors.
+fn Client.check(c: Client, r: Reply) fails { axi.fault.Fault } {
+    let doc = std.json.Doc.parse_bytes(r.body) catch {
+        std.json.Bad { at, expected, .. } => fail .Network("HTTP ${r.status}: ${c.preview(r.body)}: expected $expected at byte $at")
+    }
+    let root = doc.root()
+    let .Some(errors) = root.get("errors") else { return }
+    if !(errors.is_array() && errors.len() == 0) { fail .Api(c.preview(errors.raw_bytes())) }
+}

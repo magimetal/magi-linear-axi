@@ -1,33 +1,39 @@
 namespace axi
 
-fn dispatch(p: axi.cli.Parsed, root: axi.cli.Cmd) needs { axi.client.Calls, std.sys.Process } fails { axi.fault.Fault } {
-    let family = p.path.get_cloned(0) ?? ""
-    if family == "" { return axi.general.home(p)? }
-    if family == "api" { return axi.general.api(p)? }
-    if family == "schema" { return axi.general.schema(p)? }
-    if family == "auth" { return axi.general.whoami(p)? }
-    if family == "completions" { return axi.output.text(axi.completion.script(root, p.text("shell") ?? ""))? }
-    if family == "setup" { return axi.setup.run(p)? }
-    if family == "issue" { return axi.issue.run(p)? }
-    axi.resource.run(p, family, p.path.get_cloned(1) ?? "")?
+fn dispatch(o: axi.commands.Options, c: axi.args.Command) needs { axi.commands.Services } fails { axi.fault.Fault } {
+    match c {
+        .Home => axi.commands.home(o)?
+        .Api(a) => axi.commands.api(o, a)?
+        .Schema { output } => axi.commands.schema(o, output)?
+        .Completions { shell } => axi.commands.completions(shell)?
+        .Setup(a) => axi.commands.setup(a)?
+        .Auth { command } => match command { .Whoami => axi.commands.whoami(o)? }
+        .Issue { command } => axi.commands.issue(o, command)?
+        .Team { command } => axi.commands.team(o, command)?
+        .User { command } => axi.commands.user(o, command)?
+        .Project { command } => axi.commands.project(o, command)?
+        .ProjectUpdate { command } => axi.commands.project_update(o, command)?
+        .Cycle { command } => axi.commands.cycle(o, command)?
+        .Milestone { command } => axi.commands.milestone(o, command)?
+        .Initiative { command } => axi.commands.initiative(o, command)?
+        .InitiativeUpdate { command } => axi.commands.initiative_update(o, command)?
+        .Label { command } => axi.commands.label(o, command)?
+        .Document { command } => axi.commands.document(o, command)?
+    }
 }
 
-/// Runs one command line and returns the exit code: 0 success, 1 operational failure, 2 usage failure.
-fn start(args: Vec<str>) -> u8 needs { axi.client.Calls, std.sys.Process } {
-    let root = axi.cli.schema()
-    let p = axi.cli.parse(root, args) catch {
-        axi.cli.Stop.Show(text) => {
-            axi.output.text(text) catch { axi.fault.Fault { .. } => return 1 }
-            return 0
-        }
-        axi.cli.Stop.Invalid(text) => {
-            axi.output.report(axi.fault.usage(text), false)
+/// Runs the command line and returns the exit code: 0 success, 1 operational failure, 2 usage failure.
+fn start() -> u8 needs { axi.commands.Services } {
+    let args = axi.args.parse() catch {
+        u => {
+            if u.code == 0 { return cli.report(move u) }
+            axi.output.report(.Usage(u.message.clone()), false)
             return 2
         }
     }
-    dispatch(p, root) catch {
+    dispatch(args.options, args.command) catch {
         f => {
-            axi.output.report(f, axi.commands.style(p).json)
+            axi.output.report(f, args.options.format == .Json)
             return f.exit_code()
         }
     }
@@ -35,5 +41,7 @@ fn start(args: Vec<str>) -> u8 needs { axi.client.Calls, std.sys.Process } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, http.DnsLookup, http.tls.Live } { start(std.os.args()) }
+    // The client itself refuses plain HTTP to other computers, for its endpoint and for upload addresses.
+    let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, axi.trust.FileRoots, http.Client.Reactor(config) } { start() }
 }

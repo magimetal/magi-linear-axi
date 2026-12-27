@@ -1,0 +1,113 @@
+namespace axi.linear
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct PageInfo {
+    has_next_page: bool = false
+    end_cursor: Option<str>
+}
+
+/// The nodes of all pages so far, as the inside of a JSON array, and the `pageInfo` of the last one.
+struct Pages {
+    path: Vec<str> = []
+    nodes: std.bytes.Bytes = std.bytes.Bytes.new()
+    info: str = ""
+}
+
+/// Runs a document for every page of its first connection and joins the `nodes` of all pages.
+pub fn Client.paginate(c: Client, query: str, move variables: axi.json.Object, access: Access) -> Reply needs { Calls } fails { axi.fault.Fault } {
+    let first = c.request(query, variables, access)?
+    let pages = Pages {}
+    if !first.connection_path(mut pages.path) { return first }
+    pages.add(first)?
+    let cursor = ""
+    while pages.next_cursor() is .Some(next) {
+        // Without this check, a document that ignores `$after` would load its first page forever.
+        if next == cursor { fail .Api("pagination does not advance: the document must use $$after") }
+        cursor = next.clone()
+        variables.put("after", next)
+        pages.add(c.request(query, variables, access)?)?
+    }
+    pages.join(first)
+}
+
+fn Reply.connection_path(r: Reply, mut path: Vec<str>) -> bool {
+    let doc = r.doc()
+    find_connection(doc.root(), mut path)
+}
+
+/// Finds the first object that has both `nodes` and `pageInfo`.
+fn find_connection(n: std.json.DocNode, mut path: Vec<str>) -> bool {
+    let nodes = if n.get("nodes") is .Some(v) { v.is_array() } else { false }
+    let info = if n.get("pageInfo") is .Some(v) { v.is_object() } else { false }
+    if nodes && info { return true }
+    let fields = n.fields()
+    while fields.next(n) is .Some(f) {
+        path.push(f.key_str())
+        if find_connection(f.value, mut path) { return true }
+        path.truncate(path.len() - 1)
+    }
+    false
+}
+
+fn Pages.add(mut p: Pages, page: Reply) fails { axi.fault.Fault } {
+    let path: Vec<str> = []
+    let doc = page.doc()
+    if !find_connection(doc.root(), mut path) || path != p.path { fail .Api("paginated response connection changed") }
+    p.collect(doc.root(), 0)
+}
+
+/// Follows the path from `at` and keeps the connection it leads to.
+fn Pages.collect(mut p: Pages, at: std.json.DocNode, depth: u64) {
+    if depth < p.path.len() {
+        if at.get(p.path[depth]) is .Some(next) { p.collect(next, depth + 1) }
+        return
+    }
+    if at.get("nodes") is .Some(nodes) {
+        let items = nodes.elems()
+        while items.next(nodes) is .Some(item) {
+            if p.nodes.len() > 0 { p.nodes.push_byte(',') }
+            p.nodes.push_bytes(item.raw_bytes())
+        }
+    }
+    if at.get("pageInfo") is .Some(info) { p.info = std.text.from_utf8_lossy(info.raw_bytes()) }
+}
+
+fn Pages.next_cursor(p: Pages) -> Option<str> {
+    let .Some(info) = (try std.json.decode<PageInfo>(p.info)).ok() else { return .None }
+    if info.has_next_page { .Some(info.end_cursor ?? "") } else { .None }
+}
+
+/// The first page with the nodes of all pages.
+fn Pages.join(p: Pages, first: Reply) -> Reply {
+    let doc = first.doc()
+    let root = doc.root()
+    let out = std.bytes.Bytes.with_capacity(p.nodes.len() + root.raw_bytes().len())
+    p.write(mut out, root, 0)
+    Reply { status: first.status, body: std.bytes.Bytes.into_vec(move out) }
+}
+
+fn Pages.write(p: Pages, mut out: std.bytes.Bytes, n: std.json.DocNode, depth: u64) {
+    let here = depth == p.path.len()
+    out.push_byte('{')
+    let first = true
+    let fields = n.fields()
+    while fields.next(n) is .Some(f) {
+        if !first { out.push_byte(',') }
+        first = false
+        std.json.push_str_bytes(mut out, f.key())
+        out.push_byte(':')
+        if here && f.key_eq("nodes") {
+            out.push_byte('[')
+            out.push_bytes(p.nodes)
+            out.push_byte(']')
+        } else if here && f.key_eq("pageInfo") {
+            out.push_str(p.info)
+        } else if !here && f.key_eq(p.path[depth]) {
+            p.write(mut out, f.value, depth + 1)
+        } else {
+            out.push_bytes(f.value.raw_bytes())
+        }
+    }
+    out.push_byte('}')
+}

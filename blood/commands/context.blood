@@ -1,49 +1,72 @@
 namespace axi.commands
 
+/// Everything a command can touch.
+pub bundle Services = { axi.linear.Calls, std.sys.Process }
+
+/// The options that every command accepts.
+@derive(cli.Command)
+pub struct Options {
+    /// Workspace name in browser links
+    @cli.Command(env: "LINEAR_WORKSPACE", complete: "none")
+    pub workspace: Option<str>
+    /// GraphQL endpoint
+    @cli.Command(env: "LINEAR_API_URL", complete: "none")
+    pub endpoint: Option<str>
+    /// Output format
+    @cli.Command(default: "toon")
+    pub format: axi.args.Format
+    /// Print long strings in full
+    pub full: bool
+}
+
+pub fn Options.style(o: Options) -> axi.output.Style { axi.output.Style { json: o.format == .Json, full: o.full } }
+
 /// Builds the client from the endpoint layers and the environment key.
-pub fn connect(p: axi.cli.Parsed) -> axi.client.Client needs { std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
-    let endpoint = axi.config.endpoint(p.text("endpoint"))?
-    let token = axi.config.api_key()?
-    axi.client.Client.new(endpoint, token)?
+pub fn Options.connect(o: Options) -> axi.linear.Client needs { std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+    let endpoint = axi.config.endpoint(o.endpoint)?
+    axi.linear.Client.new(move endpoint, axi.config.api_key()?)?
 }
 
-pub fn style(p: axi.cli.Parsed) -> axi.output.Style {
-    axi.output.Style { json: (p.text("format") ?? "toon") == "json", full: p.flag("full") }
-}
-
-pub fn show(p: axi.cli.Parsed, n: axi.json.Node) needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
-    axi.output.render(n, style(p))?
+pub fn Options.render(o: Options, reply: axi.linear.Reply) needs { axi.linear.Calls } fails { axi.fault.Fault } {
+    let start = std.sys.Clock.now()
+    axi.output.text(reply.format(o.style()))?
+    axi.timing.record("render", axi.timing.since(start))
 }
 
 /// Runs one document and prints its data.
-pub fn send(p: axi.cli.Parsed, query: str, variables: Vec<axi.json.Field>, access: axi.client.Access) needs { axi.client.Calls } fails { axi.fault.Fault } {
-    let client = connect(p)?
-    show(p, client.request(query, variables, access)?)?
+pub fn Options.run(o: Options, document: str, variables: axi.json.Object, access: axi.linear.Access) needs { axi.linear.Calls } fails { axi.fault.Fault } {
+    o.render(o.connect()?.request(document, variables, access)?)?
+}
+
+pub fn Options.workspace_name(o: Options) -> str fails { axi.fault.Fault } {
+    let .Some(name) = o.workspace else { fail .Usage("--workspace required for browser opening") }
+    name.clone()
 }
 
 pub fn read_stdin() -> str needs { std.sys.Stdio } fails { axi.fault.Fault } {
     try {
         std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
     } catch {
-        std.sys.IoError { kind, .. } => fail axi.fault.usage("cannot read stdin: $kind")
-        std.Malformed { .. } => fail axi.fault.usage("stream did not contain valid UTF-8")
+        std.sys.IoError { kind, .. } => fail .Usage("cannot read stdin: $kind")
+        std.Malformed { .. } => fail .Usage("stream did not contain valid UTF-8")
     }
+}
+
+/// Runs a program that shares this program's stdout and stderr, and says whether it succeeded.
+pub fn run_program(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.Command { args, stdout: .Inherit, stderr: .Inherit, ..std.sys.command(program) }
+    std.sys.Process.run_status(command)?.status is .Code(0)
 }
 
 /// Opens `url` in the browser or the Linear app and says whether the opener succeeded.
 pub fn open_url(url: str) -> bool needs { std.sys.Process } fails { axi.fault.Fault } {
-    let cmd = match std.os.target() {
-        .MacOs => std.sys.Command { args: [url.clone()], ..std.sys.command("open") }
-        .Windows => std.sys.Command { args: ["/C", "start", url.clone()], ..std.sys.command("cmd") }
-        _ => std.sys.Command { args: [url.clone()], ..std.sys.command("xdg-open") }
+    try {
+        match std.os.target() {
+            .MacOs => run_program("open", [url.clone()])?
+            .Windows => run_program("cmd", ["/C", "start", url.clone()])?
+            _ => run_program("xdg-open", [url.clone()])?
+        }
+    } catch {
+        std.sys.IoError { path, kind } => fail .Usage("$path: $kind")
     }
-    let done = std.sys.Process.run_status(std.sys.Command { stdout: .Inherit, stderr: .Inherit, ..cmd }) catch {
-        std.sys.IoError { path, kind } => fail axi.fault.usage("$path: $kind")
-    }
-    done.status is .Code(0)
-}
-
-pub fn workspace(p: axi.cli.Parsed) -> str fails { axi.fault.Fault } {
-    let .Some(name) = p.text("workspace") else { fail axi.fault.usage("--workspace required for browser opening") }
-    name
 }

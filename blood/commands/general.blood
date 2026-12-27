@@ -1,60 +1,67 @@
-namespace axi.general
+namespace axi.commands
 
-fn read_query(p: axi.cli.Parsed) -> str needs { std.sys.Stdio } fails { axi.fault.Fault } {
-    let query = p.text("query") ?? ""
-    if query.trim().len() == 0 { query.push(axi.commands.read_stdin()?) }
-    if query.trim().len() == 0 { fail axi.fault.usage("GraphQL query required as argument or stdin") }
-    query
+const SCHEMA: str = "query FullSchema { __schema { queryType { name } mutationType { name } subscriptionType { name } types { kind name description fields(includeDeprecated:true) { name description isDeprecated deprecationReason args { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } inputFields { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } interfaces { kind name } enumValues(includeDeprecated:true) { name description isDeprecated deprecationReason } possibleTypes { kind name } } } }"
+
+@derive(std.Json)
+struct Live {
+    format: str
+    auth: str
+}
+
+@derive(std.Json)
+struct Summary {
+    bin: str
+    description: str
+    live: Live
+    help: Vec<str>
+}
+
+/// Prints a summary that needs no key and no network.
+pub fn home(o: Options) needs { std.sys.Process, std.sys.Env, std.sys.Stdio } fails { axi.fault.Fault } {
+    let bin = std.sys.Process.self_path() ?? "magi-linear-axi"
+    let dir = std.sys.Env.var("HOME") ?? ""
+    if dir.len() > 0 && bin.len() > dir.len() && bin.starts_with(dir) { bin = "~${bin[dir.len()..]}" }
+    axi.output.show(Summary {
+        bin
+        description: "Agent-native Linear GraphQL CLI"
+        live: Live { format: if o.format == .Json { "json" } else { "toon" }, auth: "LINEAR_API_KEY" }
+        help: ["magi-linear-axi --help", "magi-linear-axi api <graphql>", "magi-linear-axi issue list"]
+    }, o.style())?
 }
 
 /// Runs a raw GraphQL document. It may be a mutation, so it is never retried.
-pub fn api(p: axi.cli.Parsed) needs { axi.client.Calls } fails { axi.fault.Fault } {
-    let query = read_query(p)?
-    let variables: Vec<axi.json.Field> = []
-    if p.text("variables_json") is .Some(source) {
-        let parsed = axi.json.parse(source) catch {
-            axi.json.Invalid { detail } => fail axi.fault.usage("invalid --variables-json: $detail")
-        }
-        let .Object(fields) = parsed else { fail axi.fault.usage("invalid --variables-json: expected an object") }
-        variables = fields.clone()
+pub fn api(o: Options, a: axi.args.Api) needs { axi.linear.Calls } fails { axi.fault.Fault } {
+    let query = a.query.clone() ?? ""
+    if query.trim().len() == 0 { query = read_stdin()? }
+    if query.trim().len() == 0 { fail .Usage("GraphQL query required as argument or stdin") }
+    let variables = std.json.decode<axi.json.Object>(a.variables_json ?? "{}") catch {
+        std.json.Bad { at, expected, .. } => fail .Usage("invalid --variables-json: expected $expected at byte $at")
     }
-    for item in p.list("variable") {
-        if axi.cli.split_variable(item) is .Some(parts) {
-            let value = axi.json.parse(parts.1) catch { axi.json.Invalid { .. } => axi.json.text(parts.1) }
-            axi.json.put(mut variables, parts.0, value)
-        }
+    for v in a.variable { variables.put(v.name, v.value) }
+    let client = o.connect()?
+    let reply = if a.paginate { client.paginate(query, move variables, .Write)? } else { client.request(query, variables, .Write)? }
+    if !a.silent { o.render(reply)? }
+}
+
+pub fn schema(o: Options, output: Option<axi.args.File>) needs { axi.linear.Calls } fails { axi.fault.Fault } {
+    let reply = o.connect()?.request(SCHEMA, axi.json.Object.new(), .Read)?
+    let .Some(file) = output else { return o.render(reply)? }
+    let text = std.json.format_pretty(reply.source()) catch { std.json.Bad { .. } => fail .Api("schema is too large to format") }
+    axi.config.write(file.path, text)?
+}
+
+pub fn whoami(o: Options) needs { axi.linear.Calls } fails { axi.fault.Fault } {
+    o.run("query Viewer { viewer { id name email } }", axi.json.Object.new(), .Read)?
+}
+
+/// Prints the completion script that `cli` derives from the command types.
+pub fn completions(shell: axi.args.Shell) needs { std.sys.Stdio } fails { axi.fault.Fault } {
+    let name = match shell {
+        .Bash => "bash"
+        .Fish => "fish"
+        .Zsh => "zsh"
     }
-    let client = axi.commands.connect(p)?
-    let value = if p.flag("paginate") { client.paginate(query, variables, .Write)? } else { client.request(query, variables, .Write)? }
-    if !p.flag("silent") { axi.commands.show(p, value)? }
-}
-
-pub fn schema(p: axi.cli.Parsed) needs { axi.client.Calls } fails { axi.fault.Fault } {
-    let value = axi.commands.connect(p)?.request("query FullSchema { __schema { queryType { name } mutationType { name } subscriptionType { name } types { kind name description fields(includeDeprecated:true) { name description isDeprecated deprecationReason args { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } inputFields { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } interfaces { kind name } enumValues(includeDeprecated:true) { name description isDeprecated deprecationReason } possibleTypes { kind name } } } }", [], .Read)?
-    if p.text("output") is .Some(path) { return axi.config.write_file(path, axi.json.pretty(value))? }
-    axi.commands.show(p, value)?
-}
-
-pub fn whoami(p: axi.cli.Parsed) needs { axi.client.Calls } fails { axi.fault.Fault } {
-    axi.commands.send(p, "query Viewer { viewer { id name email } }", [], .Read)?
-}
-
-/// `path` with the home directory shown as `~`.
-fn short_path(path: str, home: str) -> str {
-    if path.starts_with(home) && path.len() > home.len() { "~${path[home.len()..]}" } else { path.clone() }
-}
-
-/// What the program prints without a command: a summary that needs no key and no network.
-pub fn home(p: axi.cli.Parsed) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
-    let bin = std.sys.Process.self_path() ?? axi.cli.BIN
-    if std.sys.Env.var("HOME") is .Some(dir) { bin = short_path(bin, dir) }
-    axi.commands.show(p, .Object([
-        axi.json.member("bin", axi.json.text(bin))
-        axi.json.member("description", axi.json.text("Agent-native Linear GraphQL CLI"))
-        axi.json.member("live", .Object([
-            axi.json.member("format", axi.json.optional(p.text("format")))
-            axi.json.member("auth", axi.json.text("LINEAR_API_KEY"))
-        ]))
-        axi.json.member("help", axi.json.texts(["magi-linear-axi --help", "magi-linear-axi api <graphql>", "magi-linear-axi issue list"]))
-    ]))?
+    let _ = cli.parse<axi.args.Args>(["--completions", name]) catch {
+        cli.Usage { message, .. } => return axi.output.text(message)?
+    }
 }

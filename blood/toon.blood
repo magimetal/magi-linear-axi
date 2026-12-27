@@ -1,197 +1,202 @@
 namespace axi.toon
 
-// The indentation follows the toon-format 0.5.0 encoder that the Rust binary uses, including its
-// deeper nesting inside list items.
+// The layout follows toon-format 0.5.0, which the Rust version uses, including its deeper nesting
+// inside list items.
 
-pub fn encode(n: axi.json.Node) -> str {
-    let out = ""
-    match n {
-        .List(items) => write_list(mut out, .None, items, 0)
-        .Object(fields) => write_object(mut out, fields, 0)
-        _ => write_primitive(mut out, n)
-    }
-    out
-}
-
-fn indent(mut out: str, depth: u64) {
-    for _ in 0..depth { out.push("  ") }
-}
-
-fn write_object(mut out: str, fields: Vec<axi.json.Field>, depth: u64) {
-    for i in 0..fields.len() {
-        if i > 0 { out.push("\n") }
-        match fields[i].value {
-            .List(items) => write_list(mut out, .Some(fields[i].key.clone()), items, depth)
-            _ => {
-                indent(mut out, depth)
-                write_key(mut out, fields[i].key)
-                write_member(mut out, fields[i].value, depth + 1)
-            }
-        }
+/// Writes `n` as TOON. A string longer than `limit` characters is shortened.
+pub fn write(mut out: std.bytes.Bytes, n: std.json.DocNode, limit: u64) {
+    match n.kind() {
+        .Array => write_list(mut out, n, 0, limit)
+        .Object => write_object(mut out, n, 0, limit)
+        _ => write_scalar(mut out, n, limit)
     }
 }
 
-/// Writes `:` and the value of a member that is not a list; a nested object starts at `depth`.
-fn write_member(mut out: str, value: axi.json.Node, depth: u64) {
-    out.push(":")
-    match value {
-        .Object(fields) => {
-            if fields.len() > 0 {
-                out.push("\n")
-                write_object(mut out, fields, depth)
-            }
-        }
-        _ => {
-            out.push(" ")
-            write_primitive(mut out, value)
-        }
+fn start_line(mut out: std.bytes.Bytes, depth: u64) {
+    if out.len() > 0 { out.push_byte('\n') }
+    for _ in 0..depth { out.push_str("  ") }
+}
+
+fn write_object(mut out: std.bytes.Bytes, n: std.json.DocNode, depth: u64, limit: u64) {
+    let fields = n.fields()
+    while fields.next(n) is .Some(f) {
+        start_line(mut out, depth)
+        write_key(mut out, f.key())
+        if f.value.is_array() { write_list(mut out, f.value, depth, limit) } else { write_member(mut out, f.value, depth + 1, limit) }
     }
 }
 
-fn write_list(mut out: str, key: Option<str>, items: Vec<axi.json.Node>, depth: u64) {
-    if key is .Some(name) {
-        indent(mut out, depth)
-        write_key(mut out, name)
-    }
-    if table_columns(items) is .Some(columns) {
-        write_table(mut out, items, columns, depth + 1)
-        return
-    }
-    out.push("[${items.len()}]:")
-    if items.len() == 0 { return }
-    if all_primitive(items) {
-        out.push(" ")
-        for i in 0..items.len() {
-            if i > 0 { out.push(",") }
-            write_primitive(mut out, items[i])
-        }
-        return
-    }
-    for i in 0..items.len() {
-        out.push("\n")
-        indent(mut out, depth + 1)
-        out.push("-")
-        match items[i] {
-            .List(inner) => {
-                out.push(" ")
-                write_list(mut out, .None, inner, depth + 1)
-            }
-            .Object(fields) => write_list_object(mut out, fields, depth)
-            _ => {
-                out.push(" ")
-                write_primitive(mut out, items[i])
-            }
-        }
-    }
+/// Writes `:` and a value that is not a list; a nested object starts at `depth`.
+fn write_member(mut out: std.bytes.Bytes, value: std.json.DocNode, depth: u64, limit: u64) {
+    out.push_byte(':')
+    if value.is_object() { return write_object(mut out, value, depth, limit) }
+    out.push_byte(' ')
+    write_scalar(mut out, value, limit)
 }
 
-fn write_list_object(mut out: str, fields: Vec<axi.json.Field>, depth: u64) {
-    for i in 0..fields.len() {
-        if i == 0 {
-            out.push(" ")
+fn write_list(mut out: std.bytes.Bytes, list: std.json.DocNode, depth: u64, limit: u64) {
+    out.push_byte('[')
+    out.push_u64(list.len())
+    out.push_byte(']')
+    let columns = table_columns(list)
+    if columns is .Some(names) { return write_table(mut out, list, names, depth + 1, limit) }
+    out.push_byte(':')
+    let inline = all_scalars(list)
+    let first = true
+    let items = list.elems()
+    while items.next(list) is .Some(item) {
+        if inline {
+            out.push_byte(if first { ' ' } else { ',' })
+            write_scalar(mut out, item, limit)
         } else {
-            out.push("\n")
-            indent(mut out, depth + 2)
+            start_line(mut out, depth + 1)
+            out.push_byte('-')
+            write_item(mut out, item, depth, limit)
         }
-        write_key(mut out, fields[i].key)
-        match fields[i].value {
-            .List(items) => write_list(mut out, .None, items, depth + 2)
-            _ => write_member(mut out, fields[i].value, depth + 3)
-        }
+        first = false
     }
 }
 
-fn write_table(mut out: str, items: Vec<axi.json.Node>, columns: Vec<str>, depth: u64) {
-    out.push("[${items.len()}]{")
+fn write_item(mut out: std.bytes.Bytes, item: std.json.DocNode, depth: u64, limit: u64) {
+    if !item.is_object() {
+        out.push_byte(' ')
+        if item.is_array() { write_list(mut out, item, depth + 1, limit) } else { write_scalar(mut out, item, limit) }
+        return
+    }
+    let first = true
+    let fields = item.fields()
+    while fields.next(item) is .Some(f) {
+        if first { out.push_byte(' ') } else { start_line(mut out, depth + 2) }
+        first = false
+        write_key(mut out, f.key())
+        if f.value.is_array() { write_list(mut out, f.value, depth + 2, limit) } else { write_member(mut out, f.value, depth + 3, limit) }
+    }
+}
+
+fn write_table(mut out: std.bytes.Bytes, list: std.json.DocNode, columns: Vec<str>, depth: u64, limit: u64) {
+    out.push_byte('{')
     for i in 0..columns.len() {
-        if i > 0 { out.push(",") }
+        if i > 0 { out.push_byte(',') }
         write_key(mut out, columns[i])
     }
-    out.push("}:")
-    for row in items {
-        out.push("\n")
-        indent(mut out, depth)
+    out.push_str("}:")
+    let rows = list.elems()
+    while rows.next(list) is .Some(row) {
+        start_line(mut out, depth)
         for i in 0..columns.len() {
-            if i > 0 { out.push(",") }
-            if row.get(columns[i]) is .Some(cell) { write_primitive(mut out, cell) }
+            if i > 0 { out.push_byte(',') }
+            if row.get(columns[i]) is .Some(cell) { write_scalar(mut out, cell, limit) }
         }
     }
 }
 
-fn is_primitive(n: axi.json.Node) -> bool { !(n is .List(_) | .Object(_)) }
+fn is_scalar(n: std.json.DocNode) -> bool { !n.is_array() && !n.is_object() }
 
-fn all_primitive(items: Vec<axi.json.Node>) -> bool {
-    for item in items {
-        if !is_primitive(item) { return false }
+fn all_scalars(list: std.json.DocNode) -> bool {
+    let items = list.elems()
+    while items.next(list) is .Some(item) {
+        if !is_scalar(item) { return false }
     }
     true
 }
 
-/// The shared columns of a list whose items are objects with the same keys and only primitives.
-fn table_columns(items: Vec<axi.json.Node>) -> Option<Vec<str>> {
-    if items.len() == 0 { return .None }
+/// The columns of a list of objects that all have the same keys and only scalar values.
+fn table_columns(list: std.json.DocNode) -> Option<Vec<str>> {
     let columns: Vec<str> = []
-    match items[0] {
-        .Object(fields) => {
-            for f in fields { columns.push(f.key.clone()) }
+    let first = true
+    let rows = list.elems()
+    while rows.next(list) is .Some(row) {
+        if !row.is_object() || (!first && row.len() != columns.len()) { return .None }
+        let fields = row.fields()
+        while fields.next(row) is .Some(f) {
+            if !is_scalar(f.value) { return .None }
+            if first { columns.push(f.key_str()) } else if !has_key(columns, f) { return .None }
         }
-        _ => return .None
+        first = false
     }
-    for item in items {
-        match item {
-            .Object(fields) => {
-                if fields.len() != columns.len() { return .None }
-                for f in fields {
-                    if !is_primitive(f.value) || !columns.contains(f.key) { return .None }
-                }
-            }
-            _ => return .None
-        }
-    }
-    .Some(columns)
+    if first { .None } else { .Some(columns) }
 }
 
-fn write_primitive(mut out: str, n: axi.json.Node) {
-    match n {
-        .Null => out.push("null")
-        .Bool(value) => out.push(if value { "true" } else { "false" })
-        .Num(source) => out.push(axi.json.plain_number(source))
-        .Str(value) => {
-            if needs_quotes(value) { write_quoted(mut out, value) } else { out.push(value) }
-        }
-        _ => {}
+fn has_key(columns: Vec<str>, f: std.json.DocField) -> bool {
+    for c in columns {
+        if f.key_eq(c) { return true }
     }
+    false
 }
 
-fn write_key(mut out: str, key: str) {
-    if is_plain_key(key) { out.push(key) } else { write_quoted(mut out, key) }
+fn write_scalar(mut out: std.bytes.Bytes, n: std.json.DocNode, limit: u64) {
+    if n.is_number() { return write_number(mut out, n) }
+    let .Some(text) = n.as_str_bytes() else { return n.encode_into(mut out) }
+    if axi.output.clip(text, limit) is .Some(short) { return write_text(mut out, short) }
+    write_text(mut out, text)
 }
 
-fn write_quoted(mut out: str, s: str) {
-    out.push("\"")
+fn write_text(mut out: std.bytes.Bytes, text: [u8]) {
+    if needs_quotes(text) { write_quoted(mut out, text) } else { out.push_bytes(text) }
+}
+
+fn write_key(mut out: std.bytes.Bytes, key: [u8]) {
+    if is_plain_key(key) { out.push_bytes(key) } else { write_quoted(mut out, key) }
+}
+
+fn write_quoted(mut out: std.bytes.Bytes, text: [u8]) {
+    out.push_byte('"')
     let start: u64 = 0
-    for i in 0..s.len() {
-        let escaped = match s.byte(i) {
+    for i in 0..text.len() {
+        let escape = match text[i] {
             '\n' => "\\n"
             '\r' => "\\r"
             '\t' => "\\t"
             '"' => "\\\""
             '\\' => "\\\\"
-            _ => ""
+            _ => continue
         }
-        if escaped.len() > 0 {
-            out.push(s[start..i])
-            out.push(escaped)
-            start = i + 1
-        }
+        out.push_bytes(text[start..i])
+        out.push_str(escape)
+        start = i + 1
     }
-    out.push(s[start..])
-    out.push("\"")
+    out.push_bytes(text[start..])
+    out.push_byte('"')
 }
 
-fn is_plain_key(key: str) -> bool {
+/// Writes a number without an exponent and without trailing zeros.
+fn write_number(mut out: std.bytes.Bytes, n: std.json.DocNode) {
+    let start = out.len()
+    n.encode_into(mut out)
+    let text = std.text.from_utf8_lossy(out.view_of()[start..])
+    if !text.contains(".") && !text.contains("e") && text != "-0" { return }
+    out.truncate(start)
+    out.push_str(plain_number(text))
+}
+
+/// `1.5e-7` becomes `0.00000015`, `1e+21` becomes its 22 digits and `2.0` becomes `2`.
+fn plain_number(text: str) -> str {
+    let negative = text.starts_with("-")
+    let body = if negative { text[1..].clone() } else { text.clone() }
+    let mark = body.find("e") ?? body.len()
+    let exponent = if mark < body.len() { body[mark + 1..].clone() } else { "0" }
+    let power = std.num.parse_i64(exponent.replace("+", "")) ?? 0
+    let dot = std.num.min(body.find(".") ?? mark, mark)
+    let mantissa = body[0..mark].clone()
+    let digits = mantissa.replace(".", "")
+    let point = dot.to_i64() + power
+    let end = digits.len()
+    while end > 0 && digits.byte(end - 1) == '0' { end -= 1 }
+    let zeros: u64 = 0
+    while zeros < end && digits.byte(zeros) == '0' { zeros += 1 }
+    if zeros == end { return "0" }
+    let kept = digits[zeros..end].clone()
+    point -= zeros.to_i64()
+    let sign = if negative { "-" } else { "" }
+    if point <= 0 { return "${sign}0.${std.text.repeat("0", (0 - point).to_u64())}$kept" }
+    let whole = point.to_u64()
+    if whole >= kept.len() { return "$sign$kept${std.text.repeat("0", whole - kept.len())}" }
+    "$sign${kept[0..whole]}.${kept[whole..]}"
+}
+
+fn is_plain_key(key: [u8]) -> bool {
     let first = true
-    for c in key.chars() {
+    for c in std.text.from_utf8_lossy(key).chars() {
         let ok = c == '_' || (if first { std.text.is_alphabetic(c) } else { c == '.' || std.text.is_alphanumeric(c) })
         if !ok { return false }
         first = false
@@ -201,32 +206,30 @@ fn is_plain_key(key: str) -> bool {
 
 fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
-fn is_number_like(s: str) -> bool {
-    // A leading minus sign already forces quotes.
-    if !is_digit(s.byte(0)) { return false }
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        if !is_digit(c) && c != '.' && c != 'e' && c != 'E' && c != '+' && c != '-' { return false }
-    }
-    true
-}
-
-fn needs_quotes(s: str) -> bool {
-    if s.len() == 0 || s == "null" || s == "true" || s == "false" { return true }
-    for i in 0..s.len() {
-        match s.byte(i) {
+fn needs_quotes(text: [u8]) -> bool {
+    let n = text.len()
+    if n == 0 || text.eq("null") || text.eq("true") || text.eq("false") { return true }
+    let number = is_digit(text[0])
+    for c in text {
+        match c {
             '[' | ']' | '{' | '}' | ':' | '-' | '\\' | '"' | ',' | '\n' | '\r' | '\t' => return true
-            _ => {}
+            _ => number = number && (is_digit(c) || c == '.' || c == 'e' || c == 'E' || c == '+')
         }
     }
-    if is_number_like(s) { return true }
-    if s.len() > 1 && s.byte(0) == '0' && is_digit(s.byte(1)) { return true }
+    if number || (n > 1 && text[0] == '0' && is_digit(text[1])) { return true }
+    is_edge_space(text[0]) || is_edge_space(text[n - 1]) || (text[0] >= 128 || text[n - 1] >= 128) && has_wide_edge_space(text)
+}
+
+fn is_edge_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+/// Whether the first or last character is a space outside ASCII, such as a no-break space.
+fn has_wide_edge_space(text: [u8]) -> bool {
     let first = true
-    let last_is_space = false
-    for c in s.chars() {
-        last_is_space = std.text.is_whitespace(c)
-        if first && last_is_space { return true }
+    let last = false
+    for c in std.text.from_utf8_lossy(text).chars() {
+        last = std.text.is_whitespace(c)
+        if first && last { return true }
         first = false
     }
-    last_is_space
+    last
 }

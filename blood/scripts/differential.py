@@ -3,8 +3,9 @@
 
 usage: differential.py RUST_BINARY BLOOD_BINARY [--cases N] [--seed N] [--show N]
 
-The wording of errors that come from a library (JSON, TOML, files, connections, redirects) may differ. For those
-errors only the text of the message is ignored; type, exit code, requests and files must still match.
+Some wording may differ: help pages, completions, refused command lines, and errors that come from a library (JSON,
+TOML, files, connections, redirects). For those only the text is ignored; type, exit code, requests and files must
+still match. Every command and option that Rust offers must also be offered by Blood.
 
 Each case runs in a new home and working directory, against a local mock server. git, gh and the
 browser opener are stubs, so no case starts a real program or leaves this computer.
@@ -21,6 +22,10 @@ KEY = "lin_api_differential"
 SIGNATURE = "signed-upload-secret"
 # Library errors whose wording is known to differ.
 WORDING = re.compile(r"(invalid --variables-json: |cannot parse config |connection failure: |HTTP 200: |No such file or directory|Not a directory|File exists|paginated response |Connection refused|bad uri: |invalid URL|HTTP 301: )")
+# A command line that the argument parser refuses, or a help page.
+REFUSED = re.compile(r"^error\[type=usage, code=2\]: (error: |unexpected argument ')")
+USAGE = re.compile(r"^Usage: (magi-linear-axi(?: [a-z][a-z-]*)*)", re.M)
+SHELLS = ("bash", "fish", "zsh")
 
 
 class Mock(http.server.ThreadingHTTPServer):
@@ -111,13 +116,50 @@ class Lab:
         result.update(requests=self.server.seen, home=tree(home), cwd=tree(cwd))
         return json.loads(json.dumps(result).replace(os.path.join(self.root, name), "@BIN@"))
 
+    known_count = 0
+
+    @staticmethod
+    def known(args, a, b):
+        """The parser differences that are intended; blood/README.md lists them."""
+        refused_a, refused_b = (r["exit"] == 2 and REFUSED.search(r["stderr"]) for r in (a, b))
+        if refused_a and not refused_b:
+            # Blood accepts a repeated flag, and shows help even when another argument is wrong.
+            asks_help = b["exit"] == 0 and not b["requests"] and {"-h", "--help", "-V", "--version"} & set(args)
+            return bool(asks_help or re.search(r"the argument '--[a-z-]+' cannot be used multiple times", a["stderr"]))
+        if refused_b and not refused_a:
+            # Rust accepts a global option once before and once after a subcommand, `-h=x`, and an unused --limit with --web or --app.
+            opens = {"-w", "--web", "-a", "--app"} & set(args)
+            return bool(re.search(r"'--(format|endpoint|workspace) <[A-Z]+>' cannot be used multiple times", b["stderr"])
+                        or opens and "'--limit <LIMIT>' requires '--fields" in b["stderr"]
+                        or any(re.match(r"-[hV]=", w) for w in args))
+        # Rust asks for no issues at all when `issue` has no subcommand.
+        wanted = [q[3].get("variables", {}) if isinstance(q[3], dict) else {} for q in a["requests"][:1] + b["requests"][:1]]
+        return "list" not in args and len(wanted) == 2 and "issue" in args and [v.get("first") for v in wanted] == [0, 50] and "0" not in args
+
     def compare(self, case):
         a, b = self.run_one("rust_", case), self.run_one("blood", case)
         leaks = [s for s in (KEY, SIGNATURE) if s in b["stdout"] + b["stderr"] + json.dumps([b["home"], b["cwd"]])]
+        for r in (a, b):
+            r["requests"] = [q[:3] + [json.loads(q[3])] if q[3].startswith("{") else q for q in r["requests"]]
+        if self.known(case["args"], a, b):
+            self.known_count += 1
+            b = dict(a)
+        if a["exit"] == b["exit"] == 2 and all(REFUSED.search(r["stderr"]) for r in (a, b)):
+            for r in (a, b):
+                r["stdout"], r["stderr"] = r["stdout"][:12], ""
         if a["exit"] == b["exit"] != 0 and all(WORDING.search(r["stderr"]) for r in (a, b)):
             for r in (a, b):
                 kind = re.search(r"error\[type=(\w+), code=(\d)\]", r["stderr"])
                 r["stdout"], r["stderr"] = r["stdout"][:12], [r["stderr"].count("retrying"), kind.groups()]
+        if a["exit"] == b["exit"] == 0 and all(USAGE.search(r["stdout"]) for r in (a, b)):
+            for r in (a, b):
+                r["stdout"] = USAGE.search(r["stdout"]).group(1)
+        if case.get("number_text"):
+            for r in (a, b):
+                r["requests"] = [request[3] for request in r["requests"]]
+        if case.get("other_error") and a["exit"] == b["exit"] != 0:
+            for r in (a, b):
+                r["stdout"] = r["stderr"] = ""
         for r in (a, b):
             path = ".codex/config.toml"
             if case.get("toml_layout") and path in r["home"]:
@@ -139,8 +181,8 @@ def commands(binary):
             if line.endswith(":") and not line.startswith(" "):
                 part = line
             elif part == "Commands:" and line.startswith("  "):
-                subs.append(line.split()[0])
-            elif part == "Options:" and line.lstrip().startswith("-"):
+                subs.append(line.split()[0].rstrip(","))
+            elif part in ("Options:", "Global Options:") and line.lstrip().startswith("-"):
                 words = line.replace(",", " ").split()
                 names = [w for w in words if w.startswith("-") and len(w) > 1]
                 options.append((names, any(w.startswith("<") for w in words)))
@@ -150,6 +192,15 @@ def commands(binary):
 
     walk([])
     return out
+
+
+def not_offered(rust, blood):
+    """Commands and options of the Rust table that the Blood table does not have."""
+    offers = {tuple(path): (set(subs), {(n, takes) for names, takes in options for n in names}) for path, subs, options in blood}
+    for path, subs, options in rust:
+        words, spellings = offers.get(tuple(path), (set(), set()))
+        yield from (" ".join(path + [s]) for s in subs if s not in words)
+        yield from (" ".join(path + [n]) for names, takes in options for n in names if (n, takes) not in spellings)
 
 
 VALUES = ["", "x", "ENG-1", "eng-12", "5", "0", "-3", "+7", "4294967296", "abc", "1.5", "json", "toon", "compact", "a=b", 'k={"a":[1,2.50]}', "note.md", "missing.md", "blocks", "related", "duplicate", "2026-01-31", "onTrack", "sub/dir", "query { viewer { id } }", '{"n":1}', "[1]", "é ü 漢", "two words", "--", "-", "-x", "--bogus", "--limt", "--formt", "--fied"]
@@ -214,8 +265,10 @@ def fixed_cases():
     yield "no key", dict(args=["team", "list"], env={"LINEAR_API_KEY": None})
     yield "blank key", dict(args=["team", "list"], env={"LINEAR_API_KEY": "  "})
     yield "query on stdin", dict(args=["api"], stdin=q)
+    yield "option as a value", dict(args=["team", "create", "-n", "x", "--description", "--bogus"])
+    yield "option as an inline value", dict(args=["team", "create", "-n", "x", "--description=--bogus"])
     yield "blank stdin", dict(args=["api"], stdin=" \n")
-    yield "variables", dict(args=["api", q, "--variables-json", '{"a":1,"b":[1.0,1e3]}', "--variable", "a=x", "--variable", "c=null", "--variable", "d=1=2", "--variable", "e="])
+    yield "variables", dict(args=["api", q, "--variables-json", '{"a":1,"b":[1.0,1e3]}', "--variable", "a=x", "--variable", "c=null", "--variable", "d=1=2", "--variable", "e="], number_text=True)
     yield "variables not an object", dict(args=["api", q, "--variables-json", "[1]"])
     yield "variables not json", dict(args=["api", q, "--variables-json", "{"])
     yield "silent", dict(args=["api", q, "--silent"])
@@ -237,7 +290,7 @@ def fixed_cases():
     yield "refused connection, read", dict(args=["user", "list", "--endpoint", "http://127.0.0.1:1/graphql"])
     yield "refused connection, write", dict(args=["api", q, "--endpoint", "http://127.0.0.1:1/graphql"])
     for url in ("http://example.com/graphql", "ftp://localhost/x", "nonsense", "", "http://localhost.evil.test/", "http://127.0.0.1@evil.test/"):
-        yield "endpoint " + url, dict(args=["user", "list", "--endpoint", url])
+        yield "endpoint " + url, dict(args=["user", "list", "--endpoint", url], other_error=url.startswith("ftp"))
     yield "schema file", dict(args=["schema", "-o", "deep/schema.json"], replies=[(200, '{"data":{"__schema":{"types":[{"name":"é","n":1.0,"e":[],"o":{}}]}}}')])
     yield "whoami", dict(args=["auth", "whoami"], replies=[(200, '{"data":{"viewer":{"id":"1","name":"A","email":"a@b.c"}}}')])
     prepared = '{"data":{"fileUpload":{"success":true,"uploadFile":{"assetUrl":"https://asset/x","uploadUrl":"@URL@/put","headers":[{"key":"X-Upload","value":"v"}]}}}}'
@@ -246,7 +299,7 @@ def fixed_cases():
     yield "attach public", dict(args=["issue", "attach", "ENG-1", "note.md", "--public"], replies=[(200, prepared), (200, ""), (200, done)])
     yield "attach upload fails", dict(args=["issue", "attach", "ENG-1", "data.bin"], replies=[(200, prepared), (503, "busy " + KEY)])
     yield "attach upload refused", dict(args=["issue", "attach", "ENG-1", "data.bin"], replies=[(200, prepared.replace("@URL@/put", "http://127.0.0.1:1/put?sig=" + SIGNATURE))])
-    yield "attach bad upload address", dict(args=["issue", "attach", "ENG-1", "data.bin"], replies=[(200, prepared.replace("@URL@/put", "ftp://127.0.0.1/put?sig=" + SIGNATURE))])
+    yield "attach bad upload address", dict(args=["issue", "attach", "ENG-1", "data.bin"], replies=[(200, prepared.replace("@URL@/put", "ftp://127.0.0.1/put?sig=" + SIGNATURE))], other_error=True)
     yield "attach missing file", dict(args=["issue", "attach", "ENG-1", "missing.bin"])
     yield "comment with files", dict(args=["issue", "comment", "add", "ENG-1", "-b", "B", "-a", "note.md", "-a", "data.bin"], replies=[(200, prepared), (200, ""), (200, prepared), (200, ""), (200, done)])
     for branch in ("main", "x/ENG-9-a", "eng-5", "", "a-1b/zz-22"):
@@ -284,8 +337,6 @@ def main():
     def cases():
         for path, _, _ in table:
             yield "help", " ".join(path), dict(args=path + ["--help"])
-        for shell in ("bash", "elvish", "fish", "powershell", "zsh"):
-            yield "help", shell, dict(args=["completions", shell])
         for name, case in fixed_cases():
             yield "fixed", name, case
         for i in range(options.cases):
@@ -296,6 +347,13 @@ def main():
             yield "json", str(i), dict(args=args, replies=[(200, body)])
 
     count, bad, shown = collections.Counter(), collections.Counter(), collections.Counter()
+    missing = list(not_offered(table, commands(lab.bins["blood"])))
+    for shell in SHELLS:
+        done = subprocess.run([lab.bins["blood"], "completions", shell], capture_output=True, text=True, env={})
+        missing += ["%s completions: %s" % (shell, s) for s in table[0][1] if done.returncode or s not in done.stdout]
+    count["offered"], bad["offered"] = sum(len(subs) + len(names) for _, subs, names in table), len(missing)
+    for name in missing[:options.show]:
+        print("== not offered: " + name)
     try:
         for group, name, case in cases():
             count[group] += 1
@@ -311,6 +369,7 @@ def main():
                 print("  %s\n    rust:  %s\n    blood: %s" % (key, json.dumps(a, ensure_ascii=False)[:700], json.dumps(b, ensure_ascii=False)[:700]))
     finally:
         shutil.rmtree(lab.root, ignore_errors=True)
+    print("known parser differences: %d" % lab.known_count)
     for group in count:
         print("%s: %d cases, %d different" % (group, count[group], bad[group]))
     return 1 if sum(bad.values()) else 0

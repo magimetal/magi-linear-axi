@@ -1,0 +1,587 @@
+namespace axi.args
+
+// The command line, as types. `cli` derives the parser, help pages and shell completions from them.
+
+@derive(cli.Value, Copy, Eq)
+pub enum Format {
+    Toon
+    Json
+}
+
+@derive(cli.Value, Copy, Eq)
+pub enum Preset {
+    Compact
+}
+
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Shell {
+    Bash
+    Fish
+    Zsh
+}
+
+/// A path that is not empty.
+pub struct File {
+    pub path: str
+}
+
+impl cli.Value for File {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> File fails { cli.ValueError } {
+        let path = texts.get_cloned(0) ?? ""
+        if path.len() == 0 { fail cli.ValueError { text: "", expected: "a path" } }
+        File { path }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+/// A GraphQL variable given as `name=value`. A value that is not JSON is a string.
+pub struct Variable {
+    pub name: str
+    pub value: axi.json.Raw
+}
+
+impl cli.Value for Variable {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Variable fails { cli.ValueError } {
+        let text = texts.get_cloned(0) ?? ""
+        let at = text.find("=") catch { std.NotFound { .. } => fail cli.ValueError { text, expected: "key=value" } }
+        let value = text[at + 1..].clone()
+        let json = (try std.json.Doc.parse(value)).is_ok()
+        Variable { name: text[0..at].clone(), value: axi.json.Raw { text: if json { value } else { std.json.encode(value) } } }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+/// Agent-native Linear GraphQL CLI
+@derive(cli.Command)
+@cli.Command(name: "magi-linear-axi", version: "magi-linear-axi 0.2.3")
+pub struct Args {
+    pub options: axi.commands.Options
+    pub command: Command
+}
+
+/// Reads the process's command line. A separate value that starts with a hyphen is refused, because it
+/// is almost always a mistyped option; `--option=-value` passes such a value on purpose.
+pub fn parse() -> Args needs { std.sys.Env } fails { cli.Usage } {
+    read(cli.match_env_bytes(cli.describe<Args>(""))?, std.os.args())?
+}
+
+fn read(move found: cli.Matches, words: Vec<str>) -> Args fails { cli.Usage } {
+    for i in 0..found.hits.len() {
+        if found.hits[i].after_double_dash || found.hits[i].arg_no == 0 { continue }
+        let .Some(text) = found.hits[i].text.clone() else { continue }
+        let word = words[found.hits[i].arg_no - 1].clone()
+        // The word of an inline value also holds the option's name, so it differs from the value.
+        if word == text {
+            if text.len() > 1 && text.starts_with("-") {
+                fail cli.refuse("unexpected argument '$text'; to pass it as a value, write --option=$text")
+            }
+        } else if text.starts_with("=") && !word.starts_with("--") {
+            // `-t=value` means the same as `-t value`.
+            found.hits[i].text = .Some(text[1..].clone())
+        }
+    }
+    cli.Command.decode(found, cli.ROOT_CMD)?
+}
+
+@derive(cli.Command)
+pub enum Command {
+    @cli.Command(root: true)
+    Home
+    /// Run a raw GraphQL document from the argument or stdin; never retried
+    Api(Api)
+    /// Print the GraphQL schema
+    Schema {
+        /// Write JSON to this file instead
+        @cli.Command(short: "o", complete: "files")
+        output: Option<File>
+    }
+    /// Print a shell completion script
+    Completions {
+        @cli.Command(positional: true)
+        shell: Shell
+    }
+    /// Install session context hooks for coding agents; all agents by default
+    Setup(Setup)
+    /// Authentication
+    Auth { command: Auth }
+    /// Issues; without a subcommand, lists them
+    Issue { command: Issue }
+    /// Teams
+    Team { command: Team }
+    /// Users
+    User { command: User }
+    /// Projects
+    Project { command: Project }
+    /// Project status updates
+    @cli.Command(alias: "pu")
+    ProjectUpdate { command: Updates }
+    /// Cycles
+    @cli.Command(alias: "cy")
+    Cycle { command: Cycle }
+    /// Project milestones
+    @cli.Command(alias: "m")
+    Milestone { command: Milestone }
+    /// Initiatives
+    @cli.Command(alias: "init")
+    Initiative { command: Initiative }
+    /// Initiative status updates
+    @cli.Command(alias: "iu")
+    InitiativeUpdate { command: Updates }
+    /// Issue labels
+    @cli.Command(alias: "l")
+    Label { command: Label }
+    /// Documents
+    @cli.Command(alias: "docs doc")
+    Document { command: Document }
+}
+
+@derive(cli.Command)
+pub struct Api {
+    @cli.Command(positional: true)
+    pub query: Option<str>
+    /// Set one variable as key=value; the value is JSON or text
+    @cli.Command(complete: "none")
+    pub variable: Vec<Variable>
+    /// Set all variables from one JSON object
+    @cli.Command(complete: "none")
+    pub variables_json: Option<str>
+    /// Join all pages of the first connection
+    pub paginate: bool
+    /// Print nothing on success
+    pub silent: bool
+}
+
+@derive(cli.Command)
+pub struct Setup {
+    /// Install below this directory instead of the home directory
+    @cli.Command(complete: "dirs")
+    pub path: Option<File>
+    pub claude: bool
+    pub codex: bool
+    pub opencode: bool
+    pub pi: bool
+}
+
+@derive(cli.Command)
+pub enum Auth {
+    /// Print the user of the API key
+    Whoami
+}
+
+@derive(cli.Command)
+pub struct IssueQuery {
+    /// Title contains this text
+    pub search: Option<str>
+    /// Team key
+    pub team: Option<str>
+    @cli.Command(default: "50")
+    pub limit: u32
+    pub all_teams: bool
+    /// State name; may repeat
+    @cli.Command(short: "s")
+    pub state: Vec<str>
+    /// User ID
+    pub assignee: Option<str>
+    pub unassigned: bool
+    /// Project ID
+    pub project: Option<str>
+    /// Milestone ID
+    pub milestone: Option<str>
+    /// Label name; may repeat
+    pub label: Vec<str>
+    pub json: bool
+    /// Select compact issue-list fields
+    pub fields: Option<Preset>
+}
+
+@derive(cli.Command)
+pub struct IssueRef {
+    /// Issue identifier such as ENG-123; default: from the Git branch
+    @cli.Command(positional: true)
+    pub issue: Option<str>
+    @cli.Command(short: "w")
+    pub web: bool
+    @cli.Command(short: "a")
+    pub app: bool
+}
+
+/// An issue read with an optional compact, bounded form.
+@derive(cli.Command)
+pub struct IssuePage {
+    pub target: IssueRef
+    /// Select compact fields
+    @cli.Command(conflicts: "web app")
+    pub fields: Option<Preset>
+    /// Bound the compact form
+    @cli.Command(default: "50", require: "fields")
+    pub limit: u32
+}
+
+@derive(cli.Command)
+pub enum Issue {
+    @cli.Command(root: true)
+    Default
+    /// Resolve human issue identifier to internal Linear UUID; uses Git branch fallback
+    Id {
+        /// Human issue identifier (for example ENG-123)
+        @cli.Command(positional: true)
+        identifier: Option<str>
+    }
+    /// Normalize human issue identifier locally; no network access
+    Identifier {
+        /// Human issue identifier; default: from the Git branch
+        @cli.Command(positional: true)
+        identifier: Option<str>
+    }
+    /// List issues assigned to you
+    Mine(IssueQuery)
+    /// List issues
+    List(IssueQuery)
+    /// List issues
+    Query(IssueQuery)
+    /// Print the title
+    Title(IssueRef)
+    /// Move to the started state
+    Start(IssueRef)
+    /// Print one issue, or open it with --web or --app
+    View {
+        target: IssueRef
+        /// Select compact issue fields
+        @cli.Command(conflicts: "web app")
+        fields: Option<Preset>
+    }
+    /// Print the address
+    Url(IssueRef)
+    /// Print the description
+    Describe(IssueRef)
+    /// List recent commits of the current Git branch
+    Commits(IssueRef)
+    /// List the GitHub pull request of the current branch
+    PullRequest(IssueRef)
+    /// Delete an issue
+    Delete(IssueRef)
+    /// Create an issue
+    Create(IssueCreate)
+    /// Change an issue
+    Update(IssueUpdate)
+    /// Comments
+    Comment { command: Comment }
+    /// Upload a file and attach it
+    Attach {
+        @cli.Command(positional: true)
+        issue: str
+        @cli.Command(positional: true, complete: "files")
+        filepath: File
+        @cli.Command(short: "t")
+        title: Option<str>
+        /// Accepted but not sent
+        @cli.Command(short: "c")
+        comment: Option<str>
+        public: bool
+    }
+    /// Attach a link
+    Link {
+        @cli.Command(positional: true)
+        issue: str
+        @cli.Command(positional: true)
+        url: str
+        @cli.Command(short: "t")
+        title: Option<str>
+    }
+    /// Relations to other issues
+    Relation { command: Relation }
+    /// Agent sessions
+    AgentSession { command: AgentSession }
+}
+
+@derive(cli.Command)
+pub struct IssueCreate {
+    @cli.Command(short: "t")
+    pub title: Option<str>
+    @cli.Command(short: "d")
+    pub description: Option<str>
+    /// Team ID
+    pub team: Option<str>
+    /// 0 none, 1 urgent, 2 high, 3 medium, 4 low
+    pub priority: Option<i32>
+    /// Accepted but not sent
+    pub assignee: Option<str>
+    /// Accepted but not sent
+    pub state: Option<str>
+    /// Accepted but not sent
+    pub project: Option<str>
+    /// Accepted but not sent
+    pub label: Vec<str>
+    /// Accepted but not sent
+    pub parent: Option<str>
+    /// Accepted but not sent
+    pub start: bool
+}
+
+@derive(cli.Command)
+pub struct IssueUpdate {
+    @cli.Command(positional: true)
+    pub issue: Option<str>
+    @cli.Command(short: "t")
+    pub title: Option<str>
+    @cli.Command(short: "d")
+    pub description: Option<str>
+    /// 0 none, 1 urgent, 2 high, 3 medium, 4 low
+    @cli.Command(short: "p")
+    pub priority: Option<i32>
+    /// Remove the assignee
+    pub unassign: bool
+    /// Accepted but not sent
+    pub team: Option<str>
+    /// Accepted but not sent
+    pub assignee: Option<str>
+    /// Accepted but not sent
+    pub estimate: Option<i32>
+    /// Accepted but not sent
+    @cli.Command(short: "s")
+    pub state: Option<str>
+    /// Accepted but not sent
+    pub project: Option<str>
+    /// Accepted but not sent
+    pub milestone: Option<str>
+    /// Accepted but not sent
+    pub cycle: Option<str>
+    /// Accepted but not sent
+    pub clear_cycle: bool
+}
+
+@derive(cli.Command)
+pub enum Comment {
+    /// Add a comment
+    Add {
+        @cli.Command(positional: true)
+        issue: Option<str>
+        @cli.Command(short: "b")
+        body: Option<str>
+        /// Accepted but not sent
+        @cli.Command(short: "p")
+        parent: Option<str>
+        /// Accepted but not sent
+        @cli.Command(short: "a", complete: "files")
+        attach: Vec<File>
+        /// Accepted but not sent
+        public: bool
+    }
+    /// Delete a comment by its ID
+    Delete(IssueRef)
+    /// Change a comment
+    Update {
+        @cli.Command(positional: true)
+        comment: str
+        @cli.Command(short: "b")
+        body: Option<str>
+    }
+    /// List comments
+    List(IssuePage)
+}
+
+@derive(cli.Command)
+pub struct RelationRef {
+    @cli.Command(positional: true)
+    pub issue: str
+    @cli.Command(positional: true)
+    pub relation_type: str
+    @cli.Command(positional: true)
+    pub related_issue: str
+}
+
+@derive(cli.Command)
+pub enum Relation {
+    /// Add a relation
+    Add(RelationRef)
+    /// Delete the relation whose ID is the last argument
+    Delete(RelationRef)
+    /// List relations in both directions
+    List(IssuePage)
+}
+
+@derive(cli.Command)
+pub enum AgentSession {
+    /// List agent sessions of an issue
+    List(IssueRef)
+    /// List agent sessions of an issue
+    View(IssueRef)
+}
+
+/// The options that all resource commands share. Each command sends those that its input type knows.
+@derive(cli.Command)
+pub struct Resource {
+    @cli.Command(positional: true, value_name: "ID_OR_NAME")
+    pub names: Vec<str>
+    @cli.Command(short: "n")
+    pub name: Option<str>
+    @cli.Command(short: "t")
+    pub title: Option<str>
+    pub body: Option<str>
+    @cli.Command(short: "c")
+    pub content: Option<str>
+    pub description: Option<str>
+    /// Team ID
+    pub team: Option<str>
+    /// Project ID
+    pub project: Option<str>
+    /// Issue ID; for initiative-update, the initiative ID
+    pub issue: Option<str>
+    pub status: Option<str>
+    pub health: Option<str>
+    /// User ID
+    pub owner: Option<str>
+    pub target_date: Option<str>
+    /// Read the content from this file
+    @cli.Command(long: "body-file", alias: "content-file", complete: "files")
+    pub file: Option<File>
+    /// Read the content from stdin
+    pub stdin: bool
+    @cli.Command(default: "50")
+    pub limit: u32
+    /// Load all pages of a list
+    pub all: bool
+    /// Include archived items
+    pub archived: bool
+    /// Open in the browser
+    @cli.Command(conflicts: "app")
+    pub web: bool
+    /// Open in the Linear app
+    pub app: bool
+}
+
+/// The first ID or name.
+pub fn Resource.id(r: Resource) -> Option<str> { r.names.get_cloned(0) }
+
+@derive(cli.Command)
+pub enum Team {
+    /// List teams
+    List(Resource)
+    /// Create a team
+    Create(Resource)
+    /// Delete a team
+    Delete(Resource)
+    /// Print the given ID
+    Id(Resource)
+    /// List members
+    Members(Resource)
+    /// List workflow states
+    States(Resource)
+    /// Print the team
+    Autolinks(Resource)
+}
+
+@derive(cli.Command)
+pub enum User {
+    /// List users
+    List(Resource)
+}
+
+@derive(cli.Command)
+pub enum Project {
+    /// List projects
+    List(Resource)
+    /// Print one project
+    @cli.Command(alias: "v")
+    View {
+        resource: Resource
+        /// Select compact project fields
+        @cli.Command(conflicts: "web app")
+        fields: Option<Preset>
+    }
+    /// Create a project
+    Create(Resource)
+    /// Change a project
+    Update(Resource)
+    /// Delete a project
+    Delete(Resource)
+}
+
+@derive(cli.Command)
+pub enum Updates {
+    /// Post an update
+    @cli.Command(alias: "c")
+    Create(Resource)
+    /// List updates
+    @cli.Command(alias: "l")
+    List(Resource)
+}
+
+@derive(cli.Command)
+pub enum Cycle {
+    /// List the cycles of a team
+    List(Resource)
+    /// Print one cycle
+    @cli.Command(alias: "v")
+    View(Resource)
+}
+
+@derive(cli.Command)
+pub enum Milestone {
+    /// List the milestones of a project
+    List(Resource)
+    /// Print one milestone
+    @cli.Command(alias: "v")
+    View(Resource)
+    /// Create a milestone
+    Create(Resource)
+    /// Change a milestone
+    Update(Resource)
+    /// Delete a milestone
+    Delete(Resource)
+}
+
+@derive(cli.Command)
+pub enum Initiative {
+    /// List initiatives
+    @cli.Command(alias: "ls")
+    List(Resource)
+    /// Print one initiative
+    @cli.Command(alias: "v")
+    View(Resource)
+    /// Create an initiative
+    Create(Resource)
+    /// Archive an initiative
+    Archive(Resource)
+    /// Change an initiative
+    Update(Resource)
+    /// Restore an archived initiative
+    Unarchive(Resource)
+    /// Delete an initiative
+    Delete(Resource)
+    /// Add --project to an initiative
+    AddProject(Resource)
+    /// Remove an initiative-to-project link by its ID
+    RemoveProject(Resource)
+}
+
+@derive(cli.Command)
+pub enum Label {
+    /// List issue labels
+    List(Resource)
+    /// Create an issue label
+    Create(Resource)
+    /// Delete an issue label
+    Delete(Resource)
+}
+
+@derive(cli.Command)
+pub enum Document {
+    /// List documents
+    @cli.Command(alias: "l")
+    List(Resource)
+    /// Print one document
+    @cli.Command(alias: "v")
+    View(Resource)
+    /// Create a document
+    @cli.Command(alias: "c")
+    Create(Resource)
+    /// Change a document
+    @cli.Command(alias: "u")
+    Update(Resource)
+    /// Delete a document
+    @cli.Command(alias: "d")
+    Delete(Resource)
+}

@@ -1,4 +1,4 @@
-namespace axi.setup
+namespace axi.commands
 
 const OPENCODE: str = r#"export const LinearAxiPlugin = async ({ $, directory }) => {
   return {
@@ -67,113 +67,87 @@ export default function (pi: ExtensionAPI) {
 }
 "#
 
-fn expected(path: str, what: str) -> axi.fault.Fault { axi.fault.config("$path: expected $what") }
+/// The program's own name, by which `setup` recognizes hooks it wrote before.
+const BIN: str = "magi-linear-axi"
 
-/// The text of a config file, or nothing when there is no such file.
-fn read_config(path: str) -> str needs { std.sys.Fs } fails { axi.fault.Fault } {
-    std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { kind, .. } => {
-            if kind is .NotFound { return "" }
-            fail axi.fault.config("cannot read config $path: $kind")
-        }
-        std.Malformed { .. } => fail axi.fault.config("cannot read config $path: stream did not contain valid UTF-8")
-    }
-}
-
-fn is_managed(command: str) -> bool {
-    if std.path.file_name_view(command) is .Some(name) { name == axi.cli.BIN } else { false }
+fn is_managed(hook: axi.json.Raw) -> bool {
+    let fields = std.json.decode<axi.json.Object>(hook.text) catch { std.json.Bad { .. } => return false }
+    (std.path.file_name(fields.get<str>("command") ?? "") ?? "") == BIN
 }
 
 /// Points the first hook of this program at `executable`, drops its duplicates and keeps all others.
-fn repair(hooks: Vec<axi.json.Node>, executable: str, mut found: bool) -> Vec<axi.json.Node> {
-    let kept: Vec<axi.json.Node> = []
+fn repair(hooks: Vec<axi.json.Raw>, executable: str, mut found: bool) -> Vec<axi.json.Raw> {
+    let kept: Vec<axi.json.Raw> = []
     for hook in hooks {
-        let command = hook.member_or_null("command").as_text() ?? ""
-        if !is_managed(command) {
+        if !is_managed(hook) {
             kept.push(hook.clone())
-            continue
-        }
-        if found { continue }
-        found = true
-        if hook is .Object(fields) {
-            let copy = fields.clone()
-            axi.json.put(mut copy, "command", axi.json.text(executable))
-            kept.push(.Object(copy))
+        } else if !found {
+            found = true
+            let fields = std.json.decode<axi.json.Object>(hook.text) ?? axi.json.Object.new()
+            kept.push(axi.json.raw((move fields).with("command", executable)))
         }
     }
     kept
 }
 
-/// Adds the session-start hook to `settings`. Claude Code nests its hooks in groups; Codex does not.
-fn merge_hooks(path: str, settings: axi.json.Node, executable: str, nested: bool) -> axi.json.Node fails { axi.fault.Fault } {
-    let .Object(fields) = settings else { fail expected(path, "object") }
-    let top = fields.clone()
-    let hooks: axi.json.Node = if settings.get("hooks") is .Some(value) { value.to_owned() } else { .Object([]) }
-    let .Object(event_fields) = hooks else { fail expected(path, "hooks object") }
-    let events = event_fields.clone()
-    let session: axi.json.Node = if hooks.get("SessionStart") is .Some(value) { value.to_owned() } else { .List([]) }
-    let .List(entries) = session else { fail expected(path, "hooks.SessionStart array") }
+/// Adds the session-start hook to a settings file. Claude Code nests its hooks in groups; Codex does not.
+priv fn merge_hooks(path: str, source: str, executable: str, nested: bool) -> str fails { axi.fault.Fault } {
+    std.json.Doc.parse(source) catch {
+        std.json.Bad { at, expected, .. } => fail .Config("cannot parse config $path: expected $expected at byte $at")
+    }
+    let settings = std.json.decode<axi.json.Object>(source) catch { std.json.Bad { .. } => fail .Config("$path: expected object") }
+    let hooks: Option<axi.json.Object> = if settings.contains("hooks") { settings.get<axi.json.Object>("hooks") } else { .Some(axi.json.Object.new()) }
+    let .Some(events) = hooks else { fail .Config("$path: expected hooks object") }
+    let session: Option<Vec<axi.json.Raw>> = if events.contains("SessionStart") { events.get<Vec<axi.json.Raw>>("SessionStart") } else { .Some([]) }
+    let .Some(entries) = session else { fail .Config("$path: expected hooks.SessionStart array") }
     let found = false
-    let kept: Vec<axi.json.Node> = []
+    let kept: Vec<axi.json.Raw> = []
     if nested {
         for entry in entries {
-            let copy = entry.clone()
-            if entry.member_or_null("hooks") is .List(group) { copy = with_member(entry, "hooks", .List(repair(group, executable, mut found))) }
-            kept.push(move copy)
+            let group = std.json.decode<axi.json.Object>(entry.text) ?? axi.json.Object.new()
+            if group.get<Vec<axi.json.Raw>>("hooks") is .Some(inner) {
+                kept.push(axi.json.raw(group.clone().with("hooks", repair(inner, executable, mut found))))
+            } else {
+                kept.push(entry.clone())
+            }
         }
     } else {
         kept = repair(entries, executable, mut found)
     }
     if !found {
-        let command = axi.json.member("command", axi.json.text(executable))
+        let hook = axi.json.Object.new()
+        if nested { hook.put("type", "command") }
+        hook.put("command", executable)
         if nested {
-            kept.push(axi.json.object("hooks", .List([.Object([axi.json.member("type", axi.json.text("command")), move command])])))
+            let group: Vec<axi.json.Object> = [move hook]
+            kept.push(axi.json.raw(axi.json.Object.new().with("hooks", group)))
         } else {
-            kept.push(.Object([move command]))
+            kept.push(axi.json.raw(hook))
         }
     }
-    axi.json.put(mut events, "SessionStart", .List(kept))
-    axi.json.put(mut top, "hooks", .Object(events))
-    .Object(top)
-}
-
-fn with_member(n: axi.json.Node, key: str, move value: axi.json.Node) -> axi.json.Node {
-    let .Object(fields) = n else { return n.clone() }
-    let copy = fields.clone()
-    axi.json.put(mut copy, key, move value)
-    .Object(copy)
+    let merged = events.clone().with("SessionStart", kept)
+    std.json.encode_pretty((move settings).with("hooks", merged))
 }
 
 fn write_hooks(path: str, executable: str, nested: bool) needs { std.sys.Fs } fails { axi.fault.Fault } {
-    let source = "{}"
-    if std.sys.Fs.exists(path) ?? true { source = read_config(path)? }
-    let settings = axi.json.parse(source) catch {
-        axi.json.Invalid { detail } => fail axi.fault.config("cannot parse config $path: $detail")
-    }
-    axi.config.write_file(path, axi.json.pretty(merge_hooks(path, settings, executable, nested)?))?
+    let source = axi.config.read(path)? ?? "{}"
+    axi.config.write(path, merge_hooks(path, source, executable, nested)?)?
 }
 
-/// The Codex config with hooks switched on; comments and layout stay as they are.
-fn enable_codex_hooks(path: str, source: str) -> str fails { axi.fault.Fault } {
-    toml.parse(source) catch {
-        toml.Error { line, col, msg, .. } => fail axi.fault.config("cannot parse config $path: line $line, column $col: $msg")
-    }
-    toml.set_value(source, "features.hooks", "true") catch { _ => fail expected(path, "features table") }
-}
-
+/// Switches Codex hooks on; comments and layout of its config stay as they are.
 fn setup_codex(home: str, executable: str) needs { std.sys.Fs } fails { axi.fault.Fault } {
     let path = std.path.join(home, ".codex/config.toml")
-    let content = enable_codex_hooks(path, read_config(path)?)?
+    let source = axi.config.read(path)? ?? ""
+    axi.config.parse(path, source)?
+    let content = toml.set_value(source, "features.hooks", "true") catch { _ => fail .Config("$path: expected features table") }
     write_hooks(std.path.join(home, ".codex/hooks.json"), executable, false)?
-    axi.config.write_file(path, content)?
+    axi.config.write(path, content)?
 }
 
 fn pi_root(chosen: Option<str>) -> str needs { std.sys.Env } {
     if chosen is .Some(root) { return std.path.join(root, ".pi/agent") }
-    if std.sys.Env.var("PI_CODING_AGENT_DIR") is .Some(dir) {
-        if dir.len() > 0 { return dir.clone() }
-    }
-    std.path.join(std.sys.Env.var("HOME") ?? "", ".pi/agent")
+    let dir = std.sys.Env.var("PI_CODING_AGENT_DIR") ?? ""
+    if dir.len() > 0 { dir } else { std.path.join(std.sys.Env.var("HOME") ?? "", ".pi/agent") }
 }
 
 /// The absolute path of this program, for hooks that must not depend on `PATH`.
@@ -182,22 +156,18 @@ fn executable_path() -> str needs { std.sys.Process, std.sys.Fs } fails { axi.fa
         let path = std.sys.Process.self_path()?
         if std.path.is_abs(path) { path } else { std.sys.Fs.resolve(path)? }
     } catch {
-        std.sys.IoError { kind, .. } => fail axi.fault.config("cannot resolve current executable: $kind")
+        std.sys.IoError { kind, .. } => fail .Config("cannot resolve current executable: $kind")
     }
 }
 
-pub fn run(p: axi.cli.Parsed) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
+pub fn setup(a: axi.args.Setup) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { axi.fault.Fault } {
     let executable = executable_path()?
-    let literal = axi.json.quote(executable)
-    let chosen = p.text("path")
+    let literal = std.json.encode(executable)
+    let chosen: Option<str> = if a.path is .Some(root) { .Some(root.path.clone()) } else { .None }
     let home = chosen ?? std.sys.Env.var("HOME") ?? "."
-    let all = !p.flag("claude") && !p.flag("codex") && !p.flag("opencode") && !p.flag("pi")
-    if all || p.flag("claude") { write_hooks(std.path.join(home, ".claude/settings.json"), executable, true)? }
-    if all || p.flag("codex") { setup_codex(home, executable)? }
-    if all || p.flag("opencode") {
-        axi.config.write_file(std.path.join(home, ".config/opencode/plugins/magi-linear-axi.js"), OPENCODE.replace("@EXECUTABLE@", literal))?
-    }
-    if all || p.flag("pi") {
-        axi.config.write_file(std.path.join(pi_root(chosen), "extensions/magi-linear-axi.ts"), PI.replace("__EXECUTABLE__", literal))?
-    }
+    let all = !a.claude && !a.codex && !a.opencode && !a.pi
+    if all || a.claude { write_hooks(std.path.join(home, ".claude/settings.json"), executable, true)? }
+    if all || a.codex { setup_codex(home, executable)? }
+    if all || a.opencode { axi.config.write(std.path.join(home, ".config/opencode/plugins/magi-linear-axi.js"), OPENCODE.replace("@EXECUTABLE@", literal))? }
+    if all || a.pi { axi.config.write(std.path.join(pi_root(chosen), "extensions/magi-linear-axi.ts"), PI.replace("__EXECUTABLE__", literal))? }
 }
