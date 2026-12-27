@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 ### Added
 
 - Add an experimental, separate implementation in Blood under `blood/`, with scripts that compare it with the Rust version. It is not part of the crates.io package and is not for production use.
+- Add macOS and Linux prerelease builds of the Blood version under `blood-v*` tags.
 
 ## [0.2.3] - 2026-08-10
 
