@@ -169,7 +169,7 @@ magi-linear-axi initiative list
 magi-linear-axi initiative list --archived
 magi-linear-axi initiative view <initiative-id>
 magi-linear-axi initiative create --name 'Reliability' --description 'Reduce customer-impacting failures' --owner <user-id> --target-date 2026-12-31
-magi-linear-axi initiative update <initiative-id> --name 'Platform reliability' --health onTrack
+magi-linear-axi initiative update <initiative-id> --name 'Platform reliability' --status Active
 magi-linear-axi initiative archive <initiative-id>
 magi-linear-axi initiative unarchive <initiative-id>
 magi-linear-axi initiative delete <initiative-id>

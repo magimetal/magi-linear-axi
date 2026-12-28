@@ -15,6 +15,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 
 - Rebuild the Blood version on the Blood standard library and packages: typed commands with derived help and completions, one pooled HTTP client, and output written straight from the parsed reply. It no longer offers Elvish and PowerShell completions; `blood/README.md` lists all differences.
 
+### Fixed
+
+- Fix `user list`: it asked for a field that Linear does not have. The output now has a `users` connection.
+- Fix `schema`: Linear refused the query as too complex.
+- Fix `issue` without a subcommand: it asked for 0 issues instead of the default 50.
+- Fix `--team` and `--project` for `project list` and `initiative list`: Linear refused the filters.
+- Correct the agent skill: `initiative update` cannot set health; use `initiative-update create`.
+
 ## [0.2.3] - 2026-08-10
 
 ### Changed

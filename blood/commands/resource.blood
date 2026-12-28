@@ -7,6 +7,7 @@ enum Shape {
     Project
     ProjectId
     AddProject
+    InitiativeList
     InitiativeUpdate
 }
 
@@ -47,9 +48,22 @@ fn input_of(a: axi.args.Resource, shape: Shape) -> axi.json.Object needs { std.s
     input
 }
 
-fn by_id(id: Option<str>) -> Option<axi.json.Object> {
-    let .Some(value) = id else { return .None }
-    .Some(axi.json.Object.new().with("id", axi.json.Object.new().with("eq", value)))
+/// `{name: value}` when there is a value.
+fn under<T: std.Json>(name: str, value: Option<T>) -> Option<axi.json.Object> {
+    let .Some(found) = value else { return .None }
+    .Some(axi.json.Object.new().with(name, found))
+}
+
+/// The `--team` and `--project` filter. Projects and initiatives name these fields differently from issues.
+fn filter_of(a: axi.args.Resource, shape: Shape) -> axi.json.Object {
+    let filter = axi.json.Object.new()
+    let team = under("id", under("eq", a.team))
+    let project = under("id", under("eq", a.project))
+    match shape {
+        .Project => filter.with_some("accessibleTeams", under("some", team)).with_some("id", under("eq", a.project))
+        .InitiativeList => filter.with_some("teams", under("some", team)).with_some("projects", under("some", project))
+        _ => filter.with_some("team", team).with_some("project", project)
+    }
 }
 
 /// Sends one operation, or opens the item when `--web` or `--app` is given.
@@ -59,13 +73,12 @@ fn Options.send(o: Options, a: axi.args.Resource, document: str, shape: Shape, a
         open_url("https://linear.app/${o.workspace_name()?}/${a.id() ?? ""}")?
         return
     }
-    let filter = axi.json.Object.new().with_some("team", by_id(a.team)).with_some("project", by_id(a.project))
     let variables = axi.json.Object.new()
         .with("id", a.id())
         .with("input", input_of(a, shape)?)
         .with("first", a.limit)
         .with("after", axi.json.NULL)
-        .with("filter", filter)
+        .with("filter", filter_of(a, shape))
         .with("includeArchived", a.archived)
     if shape == .ProjectId { variables.put("projectId", if a.project.is_some() { a.project.clone() } else { a.id() }) }
     let reply = if a.all && access == .Read { client.paginate(document, move variables, access)? } else { client.request(document, variables, access)? }
@@ -97,7 +110,7 @@ pub fn team(o: Options, c: axi.args.Team) needs { Services } fails { axi.fault.F
 
 pub fn user(o: Options, c: axi.args.User) needs { Services } fails { axi.fault.Fault } {
     match c {
-        .List(a) => o.query(a, r"query GetOrganizationMembers($first:Int,$after:String){organization{members(first:$first,after:$after){nodes{id name displayName email active} pageInfo{hasNextPage endCursor}}}}")?
+        .List(a) => o.query(a, r"query GetUsers($first:Int,$after:String){users(first:$first,after:$after){nodes{id name displayName email active} pageInfo{hasNextPage endCursor}}}")?
     }
 }
 
@@ -137,7 +150,7 @@ pub fn milestone(o: Options, c: axi.args.Milestone) needs { Services } fails { a
 
 pub fn initiative(o: Options, c: axi.args.Initiative) needs { Services } fails { axi.fault.Fault } {
     match c {
-        .List(a) => o.query(a, r"query GetInitiatives($filter:InitiativeFilter,$includeArchived:Boolean){initiatives(filter:$filter,includeArchived:$includeArchived){nodes{id slugId name description status targetDate health color icon url archivedAt owner{id displayName}} pageInfo{hasNextPage endCursor}}}")?
+        .List(a) => o.query(a, r"query GetInitiatives($filter:InitiativeFilter,$includeArchived:Boolean){initiatives(filter:$filter,includeArchived:$includeArchived){nodes{id slugId name description status targetDate health color icon url archivedAt owner{id displayName}} pageInfo{hasNextPage endCursor}}}", .InitiativeList)?
         .View(a) => o.query(a, r"query GetInitiativeDetails($id:String!){initiative(id:$id){id slugId name description status targetDate health color icon url archivedAt owner{id name displayName} projects{nodes{id name}}}}")?
         .Create(a) => o.mutate(a, r"mutation CreateInitiative($input:InitiativeCreateInput!){initiativeCreate(input:$input){success initiative{id slugId name url}}}")?
         .Update(a) => o.mutate(a, r"mutation UpdateInitiative($id:String!,$input:InitiativeUpdateInput!){initiativeUpdate(id:$id,input:$input){success initiative{id slugId name url}}}")?

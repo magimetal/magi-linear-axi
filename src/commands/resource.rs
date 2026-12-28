@@ -149,7 +149,7 @@ fn document(
             "query GetTeamAutolinks($id:String!){team(id:$id){id key name}}"
         }
         (Kind::User, "list") => {
-            "query GetOrganizationMembers($first:Int,$after:String){organization{members(first:$first,after:$after){nodes{id name displayName email active} pageInfo{hasNextPage endCursor}}}}"
+            "query GetUsers($first:Int,$after:String){users(first:$first,after:$after){nodes{id name displayName email active} pageInfo{hasNextPage endCursor}}}"
         }
         (Kind::Project, "list") => {
             "query GetProjects($filter:ProjectFilter,$first:Int,$after:String){projects(filter:$filter,first:$first,after:$after){nodes{id name description slugId url status{name type color} lead{name displayName} priority health startDate targetDate} pageInfo{hasNextPage endCursor}}}"
@@ -259,6 +259,27 @@ fn normalize_variables(k: Kind, op: &str, variables: &mut Value) -> Result<(), A
         .as_object_mut()
         .ok_or_else(|| AppError::usage("invalid command variables"))?;
     let id = root.get("id").cloned().unwrap_or(Value::Null);
+    if let Some(filter) = root.get_mut("filter").and_then(Value::as_object_mut) {
+        // Projects and initiatives name these filters differently from issues.
+        let (team, project) = match (k, op) {
+            (Kind::Project, _) => ("accessibleTeams", "id"),
+            (Kind::Initiative, "list") => ("teams", "projects"),
+            _ => ("team", "project"),
+        };
+        if team != "team" {
+            if let Some(value) = filter.remove("team") {
+                filter.insert(team.into(), json!({"some":value}));
+            }
+            if let Some(value) = filter.remove("project") {
+                let value = if project == "id" {
+                    value["id"].clone()
+                } else {
+                    json!({"some":value})
+                };
+                filter.insert(project.into(), value);
+            }
+        }
+    }
     let input = root
         .get_mut("input")
         .and_then(Value::as_object_mut)

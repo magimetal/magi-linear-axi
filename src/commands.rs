@@ -64,9 +64,10 @@ pub fn api(cli: &Cli, a: ApiArgs) -> Result<(), AppError> {
     };
     if !a.silent { o.render_owned(v) } else { Ok(()) }
 }
+// Linear refuses this document as too complex when the nested type selection is written out in place.
 pub fn schema(cli: &Cli, path: Option<PathBuf>) -> Result<(), AppError> {
     let (c, o) = ctx(cli)?;
-    let v = c.query("query FullSchema { __schema { queryType { name } mutationType { name } subscriptionType { name } types { kind name description fields(includeDeprecated:true) { name description isDeprecated deprecationReason args { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } inputFields { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } interfaces { kind name } enumValues(includeDeprecated:true) { name description isDeprecated deprecationReason } possibleTypes { kind name } } } }", json!({}))?;
+    let v = c.query("query IntrospectionQuery { __schema { queryType { name } mutationType { name } subscriptionType { name } types { kind name description fields(includeDeprecated:true) { name description isDeprecated deprecationReason args { name description defaultValue type { ...TypeRef } } type { ...TypeRef } } inputFields { name description defaultValue type { ...TypeRef } } interfaces { kind name } enumValues(includeDeprecated:true) { name description isDeprecated deprecationReason } possibleTypes { kind name } } } } fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }", json!({}))?;
     if let Some(p) = path {
         config::write_atomic(&p, &serde_json::to_string_pretty(&v).unwrap())
     } else {
@@ -390,6 +391,10 @@ fn write_json(path: &std::path::Path, value: &Value) -> Result<(), AppError> {
 }
 
 pub fn issues(cli: &Cli, cmd: Option<IssueCommand>) -> Result<(), AppError> {
-    let command = cmd.unwrap_or(IssueCommand::Query(crate::cli::IssueQueryArgs::default()));
+    let command = cmd.unwrap_or_else(|| {
+        let mut args = crate::cli::IssueQueryArgs::default();
+        args.query.limit = crate::cli::DEFAULT_LIMIT;
+        IssueCommand::Query(args)
+    });
     issue::execute(cli, command)
 }

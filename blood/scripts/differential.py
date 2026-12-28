@@ -132,9 +132,7 @@ class Lab:
             return bool(re.search(r"'--(format|endpoint|workspace) <[A-Z]+>' cannot be used multiple times", b["stderr"])
                         or opens and "'--limit <LIMIT>' requires '--fields" in b["stderr"]
                         or any(re.match(r"-[hV]=", w) for w in args))
-        # Rust asks for no issues at all when `issue` has no subcommand.
-        wanted = [q[3].get("variables", {}) if isinstance(q[3], dict) else {} for q in a["requests"][:1] + b["requests"][:1]]
-        return "list" not in args and len(wanted) == 2 and "issue" in args and [v.get("first") for v in wanted] == [0, 50] and "0" not in args
+        return False
 
     def compare(self, case):
         a, b = self.run_one("rust_", case), self.run_one("blood", case)

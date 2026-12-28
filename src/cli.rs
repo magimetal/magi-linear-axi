@@ -207,13 +207,14 @@ pub struct IssueRefArgs {
     #[arg(short = 'a', long)]
     pub app: bool,
 }
+pub const DEFAULT_LIMIT: u32 = 50;
 #[derive(Debug, Args, Clone, Default)]
 pub struct QueryArgs {
     #[arg(long)]
     pub search: Option<String>,
     #[arg(long)]
     pub team: Option<String>,
-    #[arg(long, default_value_t = 50)]
+    #[arg(long, default_value_t = DEFAULT_LIMIT)]
     pub limit: u32,
     #[arg(long)]
     pub all_teams: bool,
@@ -305,7 +306,7 @@ pub struct CommentListArgs {
     pub fields: Option<FieldPreset>,
     #[arg(
         long,
-        default_value_t = 50,
+        default_value_t = DEFAULT_LIMIT,
         requires = "fields",
         help = "Bound compact comments"
     )]
@@ -368,7 +369,7 @@ pub struct RelationListArgs {
     pub fields: Option<FieldPreset>,
     #[arg(
         long,
-        default_value_t = 50,
+        default_value_t = DEFAULT_LIMIT,
         requires = "fields",
         help = "Bound each compact relation connection"
     )]
@@ -412,7 +413,7 @@ pub struct ResourceArgs {
     pub file: Option<PathBuf>,
     #[arg(long)]
     pub stdin: bool,
-    #[arg(long, default_value_t = 50)]
+    #[arg(long, default_value_t = DEFAULT_LIMIT)]
     pub limit: u32,
     #[arg(long)]
     pub all: bool,

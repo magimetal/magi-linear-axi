@@ -68,7 +68,6 @@ python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/bu
 | `--format`, `--endpoint` or `--workspace` both before and after a subcommand | Last one wins | Refused |
 | `--help` with another wrong argument | Can report the wrong argument | Can show the help page |
 | `--limit` without `--fields`, with `--web` or `--app` | Ignored | Refused |
-| `issue` without a subcommand | Asks Linear for 0 issues | Asks for 50, like `issue list` |
 | Pagination when the cursor does not advance | Loops | Fails with an API error |
 | Numbers in `--variable` and `--variables-json` | `1e3` is sent as `1000.0` | Sent as written |
 | Certificate authorities | Built into the program | macOS: `/etc/ssl/cert.pem`, or the Keychain when that file cannot be read. Linux: the system file. Changes in the Keychain have no effect while the file exists |

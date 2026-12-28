@@ -1286,3 +1286,74 @@ fn issue_mutation_variables_and_documentation_contract_stay_aligned() {
     }
     mock.thread.join().unwrap();
 }
+
+#[test]
+fn user_list_reads_and_paginates_users_connection() {
+    let mock = Mock::start(vec![
+        r#"{"data":{"users":{"nodes":[{"id":"u1"}],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}}"#.into(),
+        r#"{"data":{"users":{"nodes":[{"id":"u2"}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}"#.into(),
+    ]);
+    let output = run_json(&mock, &["user", "list", "--all"]);
+    let requests = mock.finish();
+    assert!(output.status.success());
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["users"]["nodes"], json!([{"id":"u1"},{"id":"u2"}]));
+    assert_eq!(requests.len(), 2);
+    let request = graphql_request(&requests[1]);
+    assert_eq!(
+        request["query"],
+        "query GetUsers($first:Int,$after:String){users(first:$first,after:$after){nodes{id name displayName email active} pageInfo{hasNextPage endCursor}}}"
+    );
+    assert_eq!(request["variables"]["first"], 50);
+    assert_eq!(request["variables"]["after"], "c1");
+}
+
+#[test]
+fn schema_query_keeps_nested_types_in_a_fragment() {
+    let (output, request) = run_json_request(r#"{"data":{"__schema":{"types":[]}}}"#, &["schema"]);
+    assert!(output.status.success());
+    let query = request["query"].as_str().unwrap();
+    // Linear rejects the document as too complex when each use spells out the nesting.
+    assert!(query.starts_with("query IntrospectionQuery {"));
+    assert_eq!(query.matches("...TypeRef").count(), 3);
+    assert_eq!(query.matches("ofType").count(), 3);
+    assert!(query.contains("fragment TypeRef on __Type {"));
+}
+
+#[test]
+fn issue_without_subcommand_uses_default_limit() {
+    let (output, request) = run_json_request(
+        r#"{"data":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}"#,
+        &["issue"],
+    );
+    assert!(output.status.success());
+    assert_eq!(request["variables"]["first"], 50);
+}
+
+#[test]
+fn project_and_initiative_lists_use_their_own_filter_fields() {
+    for (family, team, project) in [
+        (
+            "project",
+            json!({"accessibleTeams":{"some":{"id":{"eq":"T"}}}}),
+            json!({"id":{"eq":"P"}}),
+        ),
+        (
+            "initiative",
+            json!({"teams":{"some":{"id":{"eq":"T"}}}}),
+            json!({"projects":{"some":{"id":{"eq":"P"}}}}),
+        ),
+        (
+            "document",
+            json!({"team":{"id":{"eq":"T"}}}),
+            json!({"project":{"id":{"eq":"P"}}}),
+        ),
+    ] {
+        for (option, value, filter) in [("--team", "T", team), ("--project", "P", project)] {
+            let (output, request) =
+                run_json_request(r#"{"data":{"ok":true}}"#, &[family, "list", option, value]);
+            assert!(output.status.success());
+            assert_eq!(request["variables"]["filter"], filter, "{family} {option}");
+        }
+    }
+}
