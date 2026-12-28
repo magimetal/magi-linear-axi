@@ -14,7 +14,7 @@ Prereleases have tags that start with `blood-v` on the [releases page](https://g
 | `linux-x86_64`, `linux-arm64` | glibc 2.34 or later (for example Ubuntu 22.04) |
 
 ```sh
-version=0.2.3-alpha.3
+version=0.2.4-alpha.1
 target=macos-arm64
 url=https://github.com/magimetal/magi-linear-axi/releases/download/blood-v$version
 curl -fLO "$url/magi-linear-axi-blood-$version-$target.tar.gz"

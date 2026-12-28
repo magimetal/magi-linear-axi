@@ -1,6 +1,6 @@
 Package {
     name: "axi"
-    version: "0.2.3"
+    version: "0.2.4"
     entry: "axi.main"
     toolchain: "0.0.22"
     deps: [

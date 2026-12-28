@@ -55,7 +55,7 @@ impl cli.Value for Variable {
 
 /// Agent-native Linear GraphQL CLI
 @derive(cli.Command)
-@cli.Command(name: "magi-linear-axi", version: "magi-linear-axi 0.2.3")
+@cli.Command(name: "magi-linear-axi", version: "magi-linear-axi 0.2.4")
 pub struct Args {
     pub options: axi.commands.Options
     pub command: Command

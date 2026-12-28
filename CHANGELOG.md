@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-27
+
 ### Added
 
 - Add an experimental, separate implementation in Blood under `blood/`, with scripts that compare it with the Rust version. It is not part of the crates.io package and is not for production use.
@@ -22,6 +24,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 - Fix `issue` without a subcommand: it asked for 0 issues instead of the default 50.
 - Fix `--team` and `--project` for `project list` and `initiative list`: Linear refused the filters.
 - Correct the agent skill: `initiative update` cannot set health; use `initiative-update create`.
+
+### Security
+
+- Update `rustls`, `serde_json`, `url` and `webpki-roots` to releases without known security advisories.
 
 ## [0.2.3] - 2026-08-10
 
