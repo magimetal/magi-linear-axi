@@ -18,9 +18,9 @@ QUERY = "query { viewer { id } }"
 REPLY = b'{"data":{"viewer":{"id":"loopback"}}}'
 
 
-def certificates(work):
+def certificates(work, openssl_path):
     def openssl(*args):
-        subprocess.run(["openssl", *args], cwd=work, check=True, capture_output=True)
+        subprocess.run([openssl_path, *args], cwd=work, check=True, capture_output=True)
 
     for ca in ("trusted", "other"):
         openssl("req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -53,6 +53,23 @@ commonName = supplied
         openssl("ca", "-batch", "-notext", "-config", "ca.cnf", "-cert", f"{ca}.pem",
                 "-keyfile", f"{ca}.key", "-extfile", "leaf.cnf", "-extensions", "leaf",
                 "-in", f"{name}.csr", "-out", f"{name}.pem", *dates)
+
+
+def report_certificates(work, openssl_path, leaf):
+    # Only inspect certificate files, never the private keys alongside them.
+    names = ["trusted"]
+    if leaf == "untrusted":
+        names.append("other")
+    names.append("good" if leaf == "tls12" else leaf)
+    for name in names:
+        cert = work / f"{name}.pem"
+        print(f"TLS fixture certificate: {cert.name}", file=sys.stderr, flush=True)
+        try:
+            subprocess.run([openssl_path, "x509", "-in", cert, "-noout", "-text",
+                            "-certopt", "no_pubkey,no_sigdump", "-sha256", "-fingerprint"],
+                           stdout=sys.stderr, check=False, timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"Could not inspect {cert.name}: {exc}", file=sys.stderr, flush=True)
 
 
 def fixture_project(work, source):
@@ -183,7 +200,7 @@ def exercise(work, program, name, baseline, guard):
         run = invoke(work, program, port, guard)
         received, auth, handshake_error = result.result()
     if name == "good":
-        assert run.returncode == 0 and json.loads(run.stdout) == json.loads(REPLY)["data"], run
+        assert run.returncode == 0 and json.loads(run.stdout) == json.loads(REPLY)["data"], (run, handshake_error)
         assert auth == KEY.encode() and received.startswith(b"POST /graphql HTTP/1.1\r\n")
         assert json.loads(received.split(b"\r\n", 1)[1])["query"] == QUERY
     else:
@@ -213,9 +230,15 @@ def main():
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--baseline", action="store_true", help="expect the Blood 0.0.22 TLS diagnostic")
     args = parser.parse_args()
+    openssl_path = shutil.which("openssl")
+    if openssl_path is None:
+        parser.error("openssl was not found in PATH")
+    openssl_version = subprocess.check_output([openssl_path, "version"], text=True, timeout=5).strip()
+    print(f"Certificate generator: {openssl_path} ({openssl_version})", flush=True)
+    print(f"Python: {sys.executable} ({sys.version.splitlines()[0]}); TLS library: {ssl.OPENSSL_VERSION}", flush=True)
     with tempfile.TemporaryDirectory(prefix="axi-tls-") as directory:
         work = Path(directory)
-        certificates(work)
+        certificates(work, openssl_path)
         project = fixture_project(work, args.source)
         runs = (("release", False),) if args.baseline else (("dev", False), ("dev", True), ("release", True))
         programs = {}
@@ -225,7 +248,14 @@ def main():
             program = programs[mode]
             print(f"{mode}, guard={guard}", flush=True)
             for name in ("good", "wrong-name", "expired", "untrusted", "tls12", "stalled-handshake"):
-                print(f"{name}: {exercise(work, program, name, args.baseline, guard) or 'OK'}", flush=True)
+                try:
+                    result = exercise(work, program, name, args.baseline, guard)
+                except Exception:
+                    print(f"TLS fixture case failed: {name}", file=sys.stderr, flush=True)
+                    if name != "stalled-handshake":
+                        report_certificates(work, openssl_path, name)
+                    raise
+                print(f"{name}: {result or 'OK'}", flush=True)
             if sys.platform.startswith("linux"):
                 print(f"tcp-timeout: {tcp_timeout(work, program, guard)}", flush=True)
 
