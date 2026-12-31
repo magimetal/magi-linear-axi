@@ -1,11 +1,13 @@
 name: blood-release
 # A tag such as blood-v0.2.3-alpha.1 builds the Blood programs and creates a draft prerelease.
-# A branch push that changes this file only builds them.
+# Branch pushes that change this workflow or blood/scripts/** build and test without creating a release.
 on:
   push:
     branches: ['**']
     tags: ['blood-v*']
-    paths: ['.github/workflows/blood-release.yml']
+    paths:
+      - '.github/workflows/blood-release.yml'
+      - 'blood/scripts/**'
 permissions:
   contents: read
 jobs:
