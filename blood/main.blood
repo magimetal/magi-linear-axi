@@ -43,5 +43,7 @@ fn start() -> u8 needs { axi.commands.Services } {
 pub fn main() -> u8 {
     // The client itself refuses plain HTTP to other computers, for its endpoint and for upload addresses.
     let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, axi.trust.FileRoots, http.Client.Reactor(config) } { start() }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.awslc.Sys, tls.awslc.Live } {
+        provide { axi.trust.FileRoots, http.Client.Reactor(config) } { start() }
+    }
 }

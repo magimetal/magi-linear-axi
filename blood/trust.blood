@@ -2,8 +2,9 @@ namespace axi.trust
 
 const MACOS_ROOTS: str = "/etc/ssl/cert.pem"
 
-/// The system's certificate file. On macOS the Keychain holds the same public authorities, but reading
-/// it takes over 100 ms, so it is only used when the file is missing. Other systems already use a file.
+/// Prefer the macOS CA bundle to avoid a Keychain lookup on each CLI invocation.
+/// The Keychain's custom trust settings can differ from the bundle. If the file cannot be read,
+/// or on Linux, use Blood's standard system roots provider.
 pub layer FileRoots: std.sys.TlsRoots needs { std.sys.TlsRoots, std.sys.Fs } {
     fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
         if std.os.target() is .MacOs {
