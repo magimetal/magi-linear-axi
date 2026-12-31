@@ -27,20 +27,20 @@ jobs:
         with:
           toolchain: 1.87.0
       - name: Install Blood
-        run: |
-          curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/install-blood.sh" https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
-          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.22
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        run: sh blood/scripts/install-ci.sh
       - name: Check and test
         working-directory: blood
         run: |
           blood pkg fetch
           blood check
-          blood test
+          blood test --dev
+          blood test --dev --guard
+          blood test --release --guard
       - name: Build and run contract tests
         run: |
           if [ "$RUNNER_OS" = Linux ]; then export BLOOD_CC="$GITHUB_WORKSPACE/blood/scripts/cc-linux.sh"; fi
           sh blood/scripts/contract.sh
+          python3 -I blood/scripts/tls-contract.py
       - name: Compare with the Rust version
         run: |
           cargo build --release --locked
@@ -59,8 +59,13 @@ jobs:
           name="magi-linear-axi-blood-$version-$TARGET"
           mkdir -p "dist/$name/licenses/blood"
           cp blood/build/magi-linear-axi blood/README.md LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
-          toolchain="$HOME/.blood/toolchains/v0.0.22"
-          cp "$toolchain/LICENSE" "$toolchain/THIRD-PARTY-NOTICES.md" "$toolchain/UNICODE-LICENSE.txt" "dist/$name/licenses/blood/"
+          cp "$AXI_BLOOD_INSTALL/LICENSE" "$AXI_BLOOD_INSTALL/THIRD-PARTY-NOTICES.md" "$AXI_BLOOD_INSTALL/UNICODE-LICENSE.txt" "dist/$name/licenses/blood/"
+          # The clean cache contains one pinned native archive (tls.awslc).
+          set -- "$BLOOD_CACHE_DIR"/v1/pkgs/native/*/licenses
+          [ "$#" -eq 1 ]
+          mkdir "dist/$name/licenses/awslc"
+          cp "$1/LICENSE.aws-lc" "$1/NOTICE.aws-lc" "$1/LICENSE.argon2" "dist/$name/licenses/awslc/"
+          chmod 644 "dist/$name/licenses/awslc/"*
           COPYFILE_DISABLE=1 tar -czf "dist/$name.tar.gz" -C dist "$name"
           mkdir "$RUNNER_TEMP/unpacked"
           tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP/unpacked"
