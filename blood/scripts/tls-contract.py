@@ -22,14 +22,17 @@ def certificates(work, openssl_path):
     def openssl(*args):
         subprocess.run([openssl_path, *args], cwd=work, check=True, capture_output=True)
 
-    for ca in ("trusted", "other"):
-        openssl("req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
-                "-days", "2", "-subj", f"/CN=AXI test CA {ca}", "-keyout", f"{ca}.key",
-                "-out", f"{ca}.pem", "-addext", "basicConstraints=critical,CA:TRUE",
-                "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-    (work / "index").touch()
-    (work / "serial").write_text("01\n")
-    (work / "ca.cnf").write_text("""[ca]
+    # OpenSSL 1.1.1 appends -addext to its default v3_ca profile, which can
+    # produce duplicate Basic Constraints. Use only fixture-owned extensions.
+    (work / "ca.cnf").write_text("""[req]
+distinguished_name = names
+x509_extensions = root
+default_md = sha256
+[root]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+[ca]
 default_ca = local
 [local]
 database = index
@@ -41,12 +44,18 @@ policy = names
 [names]
 commonName = supplied
 """)
+    for ca in ("trusted", "other"):
+        openssl("req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-config", "ca.cnf",
+                "-days", "2", "-subj", f"/CN=AXI test CA {ca}", "-keyout", f"{ca}.key",
+                "-out", f"{ca}.pem")
+    (work / "index").touch()
+    (work / "serial").write_text("01\n")
     for name, ca, ip in (("good", "trusted", "127.0.0.1"),
                          ("wrong-name", "trusted", "127.0.0.2"),
                          ("expired", "trusted", "127.0.0.1"),
                          ("untrusted", "other", "127.0.0.1")):
-        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={name}",
-                "-keyout", f"{name}.key", "-out", f"{name}.csr")
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-config", "ca.cnf",
+                "-subj", f"/CN={name}", "-keyout", f"{name}.key", "-out", f"{name}.csr")
         (work / "leaf.cnf").write_text(f"[leaf]\nbasicConstraints=CA:FALSE\n"
                                        f"extendedKeyUsage=serverAuth\nsubjectAltName=IP:{ip}\n")
         dates = ["-startdate", "20000101000000Z", "-enddate", "20000102000000Z"] if name == "expired" else []
