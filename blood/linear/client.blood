@@ -94,6 +94,7 @@ fn Client.failure(c: Client, e: http.ClientError) -> Failure {
     let detail = match kind {
         .Connect(detail) | .Transport(detail) | .BodyRead(detail) => detail.clone()
         .Dns { host, detail } => "cannot resolve $host: $detail"
+        .Tls { kind: .Handshake, detail } => "TLS handshake failed (server must support TLS 1.3): $detail"
         .Tls { detail, .. } => "TLS: $detail"
         .Timeout(phase) => "timeout: $phase"
         .InvalidUrl(_) => "invalid URL"

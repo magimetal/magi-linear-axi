@@ -2,7 +2,7 @@
 
 Experimental second implementation of `magi-linear-axi`, written in [Blood](https://blood-lang.org). The Rust crate in the repository root stays the supported version. Nothing in this directory is part of the crates.io package.
 
-> **Do not use in production.** Blood is pre-alpha, and its TLS and cryptography are unaudited. This program sends your Linear API key over that TLS.
+> **Do not use in production.** Blood is pre-alpha, and its TLS and cryptography are unaudited. This program sends your Linear API key over that TLS. It uses Blood’s first-party AWS-LC binding and requires TLS 1.3.
 
 ## Download
 
@@ -24,17 +24,21 @@ tar -xzf "magi-linear-axi-blood-$version-$target.tar.gz"
 "./magi-linear-axi-blood-$version-$target/magi-linear-axi" --help
 ```
 
+The archives include the Blood 0.0.29 notices and the license files shipped with the pinned AWS-LC archive (AWS-LC 5.19.0 and bundled Argon2 20190702).
+
 The macOS program is not notarized by Apple, so macOS can block it when a browser downloads it. The program has the same name as the Rust one: if both are in `PATH`, the first one runs.
 
 ## Build and run
 
-Needs Blood 0.0.22. `package.blood` pins the compiler and `package.lock` pins the packages.
+Needs Blood 0.0.29 and Clang 16 or later. `package.blood` pins the compiler and `package.lock` pins the packages. Blood fetches the pinned, static AWS-LC archive and checks its SHA-256. The CLI does not link against system OpenSSL.
 
 ```sh
 cd blood
 blood pkg fetch
 blood check
-blood test
+blood test --dev
+blood test --dev --guard
+blood test --release --guard
 mkdir -p build
 blood build axi.main -o build/magi-linear-axi
 ./build/magi-linear-axi --help
@@ -46,15 +50,17 @@ Commands, options, command output, exit codes and configuration are the same as 
 
 ## Compare with the Rust version
 
-Run from the repository root. Both scripts use local mock servers and fake keys.
+Run from the repository root. These checks use local mock servers and fake keys. The TLS check needs Python 3 with TLS 1.3 support and the OpenSSL command-line tool to generate test certificates.
 
 ```sh
 sh blood/scripts/contract.sh
+python3 -I blood/scripts/tls-contract.py
 cargo build --release --locked
 python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/build/magi-linear-axi
 ```
 
 - `contract.sh` builds the Blood program and runs the unchanged Rust integration tests against it.
+- `tls-contract.py` builds a scratch copy that trusts only a throwaway CA. It checks certificate validation, TLS 1.2 refusal, a stalled TLS handshake, and a full TCP backlog on Linux. It runs in plain dev, guarded dev, and guarded release modes without changing machine trust.
 - `differential.py` gives both programs the same input and compares output, exit codes, requests and written files. It checks that every command and option is offered, and covers fixed scenarios, random command lines and random JSON. The wording of help pages, completions and refused command lines is not compared. `--seed` and `--cases` select other random input.
 
 ## Known differences
@@ -70,7 +76,7 @@ python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/bu
 | `--limit` without `--fields`, with `--web` or `--app` | Ignored | Refused |
 | Pagination when the cursor does not advance | Loops | Fails with an API error |
 | Numbers in `--variable` and `--variables-json` | `1e3` is sent as `1000.0` | Sent as written |
-| Certificate authorities | Built into the program | macOS: `/etc/ssl/cert.pem`, or the Keychain when that file cannot be read. Linux: the system file. Changes in the Keychain have no effect while the file exists |
+| Certificate authorities | Built into the program | macOS: `/etc/ssl/cert.pem` when readable, otherwise the Keychain. Custom Keychain trust settings do not apply when using the file. Linux: Blood’s standard system CA bundle lookup |
 | Redirects | Follows 301, 302 and 303 with a GET request; fails on 307 and 308 | Follows none; reports the HTTP status as an error |
 | Library error text (JSON, TOML, files, connections) | Library wording | Other wording; type and exit code are the same |
 | Codex `config.toml` in `setup` | Rewrites the file and drops comments | Changes only `features.hooks` and keeps comments |
