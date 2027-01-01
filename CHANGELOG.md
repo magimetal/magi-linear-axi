@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 
 ## [Unreleased]
 
+- Update the experimental Blood build and locked packages to Blood 0.0.30. Release CI checks that packaged Linux programs still meet the glibc 2.34 floor.
+
 - Upgrade the experimental Blood build to Blood 0.0.29 and its first-party AWS-LC TLS 1.3 backend. The Rust version is unchanged.
 
 ## [0.2.4] - 2026-12-27

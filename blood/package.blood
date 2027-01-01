@@ -2,7 +2,7 @@ Package {
     name: "axi"
     version: "0.2.4"
     entry: "axi.main"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     deps: [
         Dep { name: "toml", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

@@ -1,13 +1,31 @@
 #!/bin/sh
 # Install a pinned release archive in the runner's temporary directory.
 set -eu
-version=0.0.29
+version=0.0.30
 case "$(uname -sm)" in
-  'Darwin arm64') target=macos-arm64; digest=f9d08c66232ecf20ac9b57653e9556fd1f21e956e72cae2ba7cf829e303e7e86 ;;
-  'Linux x86_64') target=linux-x86_64; digest=9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083 ;;
-  'Linux aarch64') target=linux-arm64; digest=7d89c373b932ae318c022644e7101fa9a2cd792ff293e76012c19abcc5b51025 ;;
+  'Darwin arm64') target=macos-arm64; digest=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed ;;
+  'Linux x86_64') target=linux-x86_64; digest=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab ;;
+  'Linux aarch64') target=linux-arm64; digest=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387 ;;
   *) echo 'No pinned Blood archive for this runner' >&2; exit 1 ;;
 esac
+case "$target" in
+  linux-arm64)
+    # The build runner is Ubuntu 24.04. The Ubuntu 22.04 jobs only run the artifacts.
+    sudo apt-get update
+    sudo apt-get install -y clang-18 lld-18
+    export PATH="/usr/lib/llvm-18/bin:$PATH"
+    printf '%s\n' /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+    ;;
+esac
+compiler=$(clang --version)
+printf '%s\n' "$compiler"
+if [ "$target" = macos-arm64 ]; then
+  major=$(printf '%s\n' "$compiler" | sed -n '1s/^Apple clang version \([0-9][0-9]*\)\..*/\1/p')
+  if [ "${major:-0}" -lt 17 ]; then
+    printf 'Blood %s requires Apple Clang 17 or newer on this macOS CI runner.\n' "$version" >&2
+    exit 1
+  fi
+fi
 archive="blood-$version-$target.tar.gz"
 install="$RUNNER_TEMP/blood-$version"
 cd "$RUNNER_TEMP"

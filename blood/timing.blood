@@ -9,7 +9,7 @@ pub fn record(component: str, millis: u64) needs { std.sys.Env, std.sys.Fs } {
         defer std.sys.Fs.close_quiet(move fd)
         std.sys.Fs.write_all(fd, "{\"component\":\"$component\",\"durationMs\":$millis}\n")?
     } catch {
-        std.sys.IoError { .. } => {}
+        std.sys.IoError { .. } => return
     }
 }
 

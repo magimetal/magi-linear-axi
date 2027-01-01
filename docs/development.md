@@ -25,7 +25,7 @@ Integration tests use local TCP GraphQL mocks, temporary homes, and fake credent
 
 ## Blood version
 
-The experimental Blood 0.0.29 implementation in [`blood/`](https://github.com/magimetal/magi-linear-axi/tree/main/blood) has its own package, lockfile and CI job. The Rust crate does not depend on it. When the CLI contract changes, update both versions, then run:
+The experimental Blood 0.0.30 implementation in [`blood/`](https://github.com/magimetal/magi-linear-axi/tree/main/blood) has its own package, lockfile and CI job. The Rust crate does not depend on it. When the CLI contract changes, update both versions, then run:
 
 ```sh
 sh blood/scripts/contract.sh
