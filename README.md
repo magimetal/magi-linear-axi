@@ -69,7 +69,7 @@ Agent wall time was 14.2% higher, so evidence most strongly favors `magi-linear-
 
 ## Experimental Blood version
 
-A second implementation in [Blood 0.0.29](https://blood-lang.org) lives in [`blood/`](https://github.com/magimetal/magi-linear-axi/tree/main/blood). It is separate from the Rust crate and is not for production use: Blood is pre-alpha and its TLS is unaudited.
+A second implementation in [Blood 0.0.30](https://blood-lang.org) lives in [`blood/`](https://github.com/magimetal/magi-linear-axi/tree/main/blood). It is separate from the Rust crate and is not for production use: Blood is pre-alpha and its TLS is unaudited.
 
 ## Documentation
 

@@ -5,4 +5,5 @@ for a do
   shift
   [ "$a" = "-Wl,-z,pack-relative-relocs" ] || set -- "$@" "$a"
 done
+# Pass --version through unchanged: Blood requires one unambiguous Clang banner.
 exec clang "$@"

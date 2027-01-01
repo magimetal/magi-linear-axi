@@ -24,18 +24,31 @@ tar -xzf "magi-linear-axi-blood-$version-$target.tar.gz"
 "./magi-linear-axi-blood-$version-$target/magi-linear-axi" --help
 ```
 
-Archives built with Blood 0.0.29 include the Blood 0.0.29 notices and the license files shipped with the pinned AWS-LC archive (AWS-LC 5.19.0 and bundled Argon2 20190702).
+The `blood-v0.2.4-alpha.1` archives above contain the Blood 0.0.22 notices.
+New release archives built from this checkout include the Blood 0.0.30 notices
+and the license files from the pinned native archive (AWS-LC 5.19.0 and bundled
+Argon2 20190702).
 
 The macOS program is not notarized by Apple, so macOS can block it when a browser downloads it. The program has the same name as the Rust one: if both are in `PATH`, the first one runs.
 
 ## Build and run
 
-Needs Blood 0.0.29 and Clang 16 or later. `package.blood` pins the compiler and `package.lock` pins the packages. Blood fetches the pinned, static AWS-LC archive and checks its SHA-256. The CLI does not link against system OpenSSL.
+Needs Blood 0.0.30. Use Apple Clang 17+ (Xcode 26 or later) or upstream Clang 18+
+on macOS arm64, Clang 18+ on Linux arm64, and Clang 16+ on Linux x86-64. Set
+`BLOOD_CC` if the default compiler is too old. On Debian 12 arm64, install
+`clang-19` and `lld-19` and use `BLOOD_CC=clang-19`.
+
+`package.blood` pins the compiler and `package.lock` pins the packages. Blood fetches the pinned, static AWS-LC archive and checks its SHA-256. The CLI does not link against system OpenSSL.
+
+Release CI builds Linux programs on Ubuntu 24.04 and uses `scripts/cc-linux.sh`
+to omit packed relative relocations. It checks for glibc symbols newer than
+2.34 and runs the resulting archives on Ubuntu 22.04 on both architectures.
 
 ```sh
 cd blood
 blood pkg fetch
-blood check
+blood check --frozen
+blood lint
 blood test --dev
 blood test --dev --guard
 blood test --release --guard

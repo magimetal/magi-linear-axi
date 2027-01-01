@@ -74,7 +74,16 @@ jobs:
           cmp blood/build/magi-linear-axi "$RUNNER_TEMP/unpacked/$name/magi-linear-axi"
           "$RUNNER_TEMP/unpacked/$name/magi-linear-axi" --version
           if [ "$RUNNER_OS" = Linux ]; then
-            echo "newest glibc symbol: $(objdump -T blood/build/magi-linear-axi | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+            program="$RUNNER_TEMP/unpacked/$name/magi-linear-axi"
+            glibc=$(objdump -T "$program" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+            echo "newest glibc symbol: $glibc"
+            [ -n "$glibc" ]
+            [ "$(printf '%s\n' "$glibc" GLIBC_2.34 | sort -V | tail -1)" = GLIBC_2.34 ]
+            dynamic=$(readelf -d "$program")
+            if printf '%s\n' "$dynamic" | grep -q '(RELR)'; then
+              echo 'Packed relative relocations require newer glibc' >&2
+              exit 1
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -83,6 +92,7 @@ jobs:
           if-no-files-found: error
 
   oldest-linux:
+    # Test the runtime floor without installing a compiler on these runners.
     needs: build
     strategy:
       fail-fast: false
