@@ -9,11 +9,6 @@ case "$(uname -sm)" in
   *) echo 'No pinned Blood archive for this runner' >&2; exit 1 ;;
 esac
 case "$target" in
-  macos-arm64)
-    # macos-15 defaults to Xcode 16.4. Xcode 26 has Apple Clang 17 or newer.
-    export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-    printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
-    ;;
   linux-arm64)
     # The build runner is Ubuntu 24.04. The Ubuntu 22.04 jobs only run the artifacts.
     sudo apt-get update
@@ -22,7 +17,15 @@ case "$target" in
     printf '%s\n' /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
     ;;
 esac
-clang --version
+compiler=$(clang --version)
+printf '%s\n' "$compiler"
+if [ "$target" = macos-arm64 ]; then
+  major=$(printf '%s\n' "$compiler" | sed -n '1s/^Apple clang version \([0-9][0-9]*\)\..*/\1/p')
+  if [ "${major:-0}" -lt 17 ]; then
+    printf 'Blood %s requires Apple Clang 17 or newer on this macOS CI runner.\n' "$version" >&2
+    exit 1
+  fi
+fi
 archive="blood-$version-$target.tar.gz"
 install="$RUNNER_TEMP/blood-$version"
 cd "$RUNNER_TEMP"

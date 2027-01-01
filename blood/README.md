@@ -33,8 +33,8 @@ The macOS program is not notarized by Apple, so macOS can block it when a browse
 
 ## Build and run
 
-Needs Blood 0.0.30. Use Apple Clang 17+ (Xcode 26 or later) or upstream Clang 18+
-on macOS arm64, Clang 18+ on Linux arm64, and Clang 16+ on Linux x86-64. Set
+Needs Blood 0.0.30. Use Apple Clang 17+ or upstream Clang 18+ on macOS arm64,
+Clang 18+ on Linux arm64, and Clang 16+ on Linux x86-64. Set
 `BLOOD_CC` if the default compiler is too old. On Debian 12 arm64, install
 `clang-19` and `lld-19` and use `BLOOD_CC=clang-19`.
 

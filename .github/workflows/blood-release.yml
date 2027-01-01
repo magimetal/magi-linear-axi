@@ -120,7 +120,7 @@ jobs:
   draft:
     if: github.ref_type == 'tag'
     needs: [build, oldest-linux]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
