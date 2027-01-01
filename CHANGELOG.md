@@ -6,9 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and thi
 
 ## [Blood 0.2.4-alpha.2]
 
-- Update the experimental build from Blood 0.0.22 to 0.0.30. The supported Rust CLI stays at 0.2.4.
+- Update the experimental build from Blood 0.0.22 to 0.0.30. The supported Rust CLI stays at 0.2.4. Building from source on arm64 now needs Apple Clang 17+ or upstream Clang 18+.
 - Use Blood's first-party AWS-LC binding for TLS 1.3. Loopback tests check certificate validation, TLS 1.2 refusal, and connection timeouts. This build is still experimental and not for production.
-- Include SHA-256 checksums and matching Blood, AWS-LC, and Argon2 notices in the release. Linux release checks still enforce glibc 2.34 compatibility.
+- Add AWS-LC and Argon2 license files to the release archives, and update the Blood notices to 0.0.30. Linux release checks now fail if a program needs glibc newer than 2.34 or uses packed relative relocations.
 
 ## [0.2.4] - 2026-12-27
 
