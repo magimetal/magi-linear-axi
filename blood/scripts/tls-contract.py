@@ -217,10 +217,12 @@ def exercise(work, program, name, baseline, guard):
             "wrong-name": "CertError.NameMismatch",
             "expired": "CertError.Expired",
             "untrusted": "CertError.UnknownIssuer",
-            "tls12": "code: 70" if baseline else "server must support TLS 1.3",
+            "tls12": "code: 70",
             "stalled-handshake": "timeout: TimeoutPhase.Connect",
         }[name]
         assert run.returncode == 1 and expected in run.stderr, run
+        if name == "tls12" and not baseline:
+            assert "this client requires TLS 1.3" in run.stderr, run
         if name == "stalled-handshake":
             # At least one handshake record, no application-data records.
             assert received

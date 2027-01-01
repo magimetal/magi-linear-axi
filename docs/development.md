@@ -29,6 +29,7 @@ The experimental Blood 0.0.29 implementation in [`blood/`](https://github.com/ma
 
 ```sh
 sh blood/scripts/contract.sh
+python3 -I blood/scripts/tls-contract.py
 cargo build --release --locked
 python3 -I blood/scripts/differential.py target/release/magi-linear-axi blood/build/magi-linear-axi
 ```
