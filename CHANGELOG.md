@@ -4,11 +4,11 @@ All notable changes to this project will be documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [Blood 0.2.4-alpha.2]
 
-- Update the experimental Blood build and locked packages to Blood 0.0.30. Release CI checks that packaged Linux programs still meet the glibc 2.34 floor.
-
-- Upgrade the experimental Blood build to Blood 0.0.29 and its first-party AWS-LC TLS 1.3 backend. The Rust version is unchanged.
+- Update the experimental build from Blood 0.0.22 to 0.0.30. The supported Rust CLI stays at 0.2.4.
+- Use Blood's first-party AWS-LC binding for TLS 1.3. Loopback tests check certificate validation, TLS 1.2 refusal, and connection timeouts. This build is still experimental and not for production.
+- Include SHA-256 checksums and matching Blood, AWS-LC, and Argon2 notices in the release. Linux release checks still enforce glibc 2.34 compatibility.
 
 ## [0.2.4] - 2026-12-27
 

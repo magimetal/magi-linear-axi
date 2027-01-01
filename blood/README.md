@@ -14,7 +14,7 @@ Prereleases have tags that start with `blood-v` on the [releases page](https://g
 | `linux-x86_64`, `linux-arm64` | glibc 2.34 or later (for example Ubuntu 22.04) |
 
 ```sh
-version=0.2.4-alpha.1
+version=0.2.4-alpha.2
 target=macos-arm64
 url=https://github.com/magimetal/magi-linear-axi/releases/download/blood-v$version
 curl -fLO "$url/magi-linear-axi-blood-$version-$target.tar.gz"
@@ -24,10 +24,8 @@ tar -xzf "magi-linear-axi-blood-$version-$target.tar.gz"
 "./magi-linear-axi-blood-$version-$target/magi-linear-axi" --help
 ```
 
-The `blood-v0.2.4-alpha.1` archives above contain the Blood 0.0.22 notices.
-New release archives built from this checkout include the Blood 0.0.30 notices
-and the license files from the pinned native archive (AWS-LC 5.19.0 and bundled
-Argon2 20190702).
+The archives include the Blood 0.0.30 notices and the license files from the
+pinned native archive (AWS-LC 5.19.0 and bundled Argon2 20190702).
 
 The macOS program is not notarized by Apple, so macOS can block it when a browser downloads it. The program has the same name as the Rust one: if both are in `PATH`, the first one runs.
 
