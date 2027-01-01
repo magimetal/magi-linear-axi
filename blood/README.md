@@ -24,7 +24,7 @@ tar -xzf "magi-linear-axi-blood-$version-$target.tar.gz"
 "./magi-linear-axi-blood-$version-$target/magi-linear-axi" --help
 ```
 
-The archives include the Blood 0.0.29 notices and the license files shipped with the pinned AWS-LC archive (AWS-LC 5.19.0 and bundled Argon2 20190702).
+Archives built with Blood 0.0.29 include the Blood 0.0.29 notices and the license files shipped with the pinned AWS-LC archive (AWS-LC 5.19.0 and bundled Argon2 20190702).
 
 The macOS program is not notarized by Apple, so macOS can block it when a browser downloads it. The program has the same name as the Rust one: if both are in `PATH`, the first one runs.
 
@@ -50,7 +50,7 @@ Commands, options, command output, exit codes and configuration are the same as 
 
 ## Compare with the Rust version
 
-Run from the repository root. These checks use local mock servers and fake keys. The TLS check needs Python 3 with TLS 1.3 support and the OpenSSL command-line tool to generate test certificates.
+Run from the repository root. These checks use local mock servers and fake keys. The TLS check needs Python 3 with TLS 1.3 support and the OpenSSL command-line tool to generate test certificates. The Linux TCP backlog case requires Python 3.11 or later.
 
 ```sh
 sh blood/scripts/contract.sh
